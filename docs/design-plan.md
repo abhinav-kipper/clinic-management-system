@@ -19,7 +19,9 @@ In one line: the calm of a good hotel front desk, with the clarity of a bank sta
 - Familiar beats clever: normal menus, lists and buttons that look the same on every screen.
 - No boxes inside boxes, no see-through panels, no decoration on working screens.
 - On a computer everything is a little smaller, so a whole clinic day fits on one screen. On a phone or tablet, buttons are at least 44 px high. No text is under 13 px.
+- A phone gets its own layout, not a squeezed computer page: the main pages in a bar at the bottom (the rest under More), one 16 px edge for everything, names on the first line and details below. Tablets and computers keep the menu at the top or the side. `checks/phone.js` measures this.
 - Buttons react the moment they are pressed. Movement is short, shows that something changed, and is off for people who switch animations off.
+- A message about a mistake goes away as soon as somebody starts to correct it.
 - Easy undo for small slips, instead of asking "Are you sure?".
 
 ### Colours
@@ -69,6 +71,9 @@ Say who does it, what to tap, and what happens next. Keep it to two short senten
 | Reports | Look back over a day, week, month or chosen dates. The one dark page, so it feels like a different room |
 
 ## Booking and moving
+
+- **Several treatments** for one patient follow each other without a break. The form shows the time and the person for each one, and the 15 minutes between patients only count between two different patients.
+- **Whoever treats is told about changes.** The app remembers the day as each person last saw it and compares it with the day as it is now: new, moved, another room, given to somebody else or cancelled. It shows under "New for you" on My day, and the front desk sees whether it was read.
 
 - There is one way to book, for a call, a message or somebody at the door. After the time, the front desk taps how the patient booked: Referral, Facebook, Instagram, Google Maps or Walk-in. A new patient needs one, a returning patient may skip it.
 - The name field is a list: open it or type a few letters, and choose the patient. Somebody who is not in it is added on the spot.
@@ -137,6 +142,7 @@ Each role has its own guide, about a minute per chapter. All words are in `proto
 - If the light is on it, it works. People try what they see, so Undo really undoes. What was only tried is put back at the next step.
 - The page scrolls slowly and the light glides, so it is clear where to look.
 - A chapter runs on made-up data and puts everything back. The real app must never use real patients for this.
+- Online booking has two chapters: one for the owner (what patients can choose, and the link) and one for the front desk (a request comes in).
 - The guide is offered at the first sign-in, and can be started again from the Guide page.
 
 ## Sounds

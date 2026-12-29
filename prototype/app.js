@@ -361,11 +361,43 @@
   const tellMe = (title, text) => { $('panel').innerHTML = `<div class="panel">${panelHead(title)}<div class="pbody">${text.map(([ic, x]) => `<p class="hintline">${icon(ic)}<span>${x}</span></p>`).join('')}</div><div class="pfoot"><button class="btn main big" data-do="close">OK</button></div></div>`; show(true); };
   document.addEventListener('keydown', e => { if (state.in || !who || $('panel').open || e.ctrlKey || e.metaKey) return; if (/^\d$/.test(e.key)) key(e.key); else if (e.key === 'Backspace') key('del'); else if (e.key === 'Escape') { who = pin = ''; tries = TRIES; draw(); $('h1').focus(); } });
 
+  /* ---------- What changed for the person who treats ----------
+     The app remembers the day as each of them last saw it and compares it with the day as it is now. So every change is noticed,
+     whoever made it and wherever: new, another time or room, given to somebody else, cancelled. Undo needs nothing extra. */
+  const planOf = v => ({ t: v.t, len: v.len, room: v.room, patient: v.patient, service: v.service });
+  const seenDay = l => Object.fromEntries(STAFF.map(s => [s.id, Object.fromEntries(l.filter(v => v.who === s.id).map(v => [v.id, planOf(v)]))]));
+  const news1 = who => {
+    const d = D(), was = (d.told ||= seenDay(d.visits))[who] || {}, l = [];
+    for (const v of d.visits) { const o = was[v.id]; if (v.who !== who || !['booked', 'unsure', 'here'].includes(v.status) || !o && v.status === 'unsure') continue; const kind = !o ? 'new' : o.t !== v.t ? 'moved' : o.room !== v.room ? 'room' : ''; if (kind) l.push({ id: v.id, kind, v, was: o, patient: v.patient }); }
+    for (const [id, o] of Object.entries(was)) { const v = d.visits.find(x => x.id === id), to = v ? '' : visit(id); if (!v || v.who !== who) l.push({ id, kind: v ? 'other' : to ? 'moved' : 'cancelled', v: v || to, was: o, patient: o.patient }); }
+    const groups = []; for (const x of l.sort((a, b) => (a.v || a.was).t - (b.v || b.was).t)) { const g = groups.find(g => g.patient === x.patient && g.kind === x.kind); g ? g.list.push(x) : groups.push({ patient: x.patient, kind: x.kind, list: [x] }); }
+    return groups;
+  };
+  const newsWord = g => {
+    const x = g.list[0], n = g.list.length > 1 ? `${g.list.length} treatments, ` : '', day = x.v ? dayOf(x.v.id) : 0;
+    return { new: () => `${n || 'Booked, '}${clock(x.v.t)}`, moved: () => `Moved to ${day ? `${DATES[day].wd} ${DATES[day].n}, ` : ''}${clock(x.v.t)}`, room: () => `Now in ${x.v.room}`, other: () => `Now with ${staff(x.v.who).short}, ${clock(x.v.t)}`, cancelled: () => `Cancelled, ${n ? n.slice(0, -2) : clock(x.was.t)}` }[g.kind]();
+  };
+  const newsIcon = { new: 'calendar-plus', moved: 'calendar-days', room: 'door-open', other: 'users', cancelled: 'x' };
+  const newsStrip = () => { const l = news1(role().staff); return l.length ? `<div class="ready calls told" role="group" aria-label="New for you"><span class="lab">New for you</span>${l.map(g => `<button class="guest" id="g-${g.list[0].id}" data-news="${g.list[0].id}"><span class="ring"><i>${icon(newsIcon[g.kind])}</i></span><span><b>${esc(g.patient)}</b><small>${newsWord(g)}</small></span>${icon('chevron-right')}</button>`).join('')}</div>` : ''; };
+  const openNews = id => {
+    const g = news1(role().staff).find(g => g.list.some(x => x.id === id)); if (!g) return; const l = g.list, a = l[0], z = l.at(-1), at = x => x.v || x.was, p = byName(g.patient), day = a.v ? dayOf(a.v.id) : 0, off = g.kind === 'cancelled', span1 = during(at(a).t, at(z).t + at(z).len).replace(/^(\d+:\d+) to (.*)(AM|PM)$/, '$1 $3 to $2$3');
+    $('panel').innerHTML = `<div class="panel">${panelHead(esc(g.patient))}<div class="pbody"><p><span class="tag ${off ? 'bad' : 'warn'}">${{ new: 'New booking', moved: 'Moved', room: 'Another room', other: 'Now with somebody else', cancelled: 'Cancelled' }[g.kind]}</span></p>${facts([['Treatment', l.map(x => esc(at(x).service)).join('<br>')], [off ? 'Was' : 'When', `${day ? DATES[day].full : 'Today'}, ${span1}`, 1], ...(g.kind === 'moved' ? [['Before', `Today, ${clock(a.was.t)}`]] : []), ...(g.kind === 'other' ? [['With', staff(a.v.who).name]] : []), ...(off ? [] : [['Where', [...new Set(l.map(x => at(x).room))].map(esc).join(', ')]]), ...(g.kind === 'room' ? [['Before', esc(a.was.room)]] : []), ...(a.v?.note ? [['Note', esc(a.v.note)]] : [])])}${p ? `<div class="links"><a class="btn" href="#patients/${p.id}">Patient page</a></div>` : ''}</div><div class="pfoot"><button class="btn main big" id="told-ok" data-toldok="${id}">I have seen it</button></div></div>`;
+    show(true);
+  };
+  const sawNews = id => {
+    const me = role().staff, g = news1(me).find(g => g.list.some(x => x.id === id)); if (!g) return; before = JSON.stringify(state); const d = D();
+    for (const x of g.list) { const v = d.visits.find(v => v.id === x.id && v.who === me); if (v) { d.told[me][v.id] = planOf(v); (d.saw ||= {})[v.id] = [me, NOW]; } else delete d.told[me][x.id]; }
+    after1('Seen. The front desk can see that too.');
+  };
+  document.addEventListener('click', e => { const b = e.target.closest?.('[data-news],[data-toldok]'); if (b) b.dataset.news ? openNews(b.dataset.news) : sawNews(b.dataset.toldok); });
+  // What the front desk and the owner read in the appointment: does the person who treats know about it?
+  const toldLine = v => { if (care() || v.iso || dayOf(v.id)) return []; const s = staff(v.who).short, saw = D().saw?.[v.id]; return news1(v.who).some(g => g.list.some(x => x.id === v.id && x.kind !== 'other')) ? [[s, 'Told, not seen yet']] : saw?.[0] === v.who ? [[s, `Has seen it, ${clock(saw[1])}`]] : []; };
+
   /* ---------- My day: for the people who treat ---------- */
   const myday = () => {
     const l = D().visits.filter(v => v.who === role().staff).sort((a, b) => a.t - b.t), ready = x => toDo(x)[0] === x, v = l.find(x => x.status === 'now') || l.find(x => x.status === 'here' && ready(x)) || l.find(x => x.status === 'here') || l.find(x => ['booked', 'unsure'].includes(x.status)), p = v && byName(v.patient), more = l.filter(x => x !== v);
     const busy2 = v && partsOf(v).find(x => x !== v && x.status === 'now'), act = v && { here: ['now', busy2 ? `${staff(busy2.who).short} has finished, start now` : 'Start treatment'], now: ['unbilled', 'End treatment'] }[v.status];
-    return `<div class="bar">${when(0, 'My day')}</div>
+    return `<div class="bar">${when(0, 'My day')}</div>${newsStrip()}
       <div class="grid duo">${v ? `<section class="card mine"><p class="lab">${busy2 ? `With ${staff(busy2.who).short} now` : { now: 'With you now', here: 'Waiting for you' }[v.status] || 'Next'}</p><div class="whom">${face(v.patient, 'big')}<div><h2>${esc(v.patient)}</h2><p>${esc(v.service)}</p></div></div>
         ${meta([['clock', `${clock(v.t)} to ${clock(v.t + v.len)}`], ['door-open', v.room + (serviceOf(v)?.machine ? `, ${serviceOf(v).machine}` : '')]])}
         ${p?.alert ? `<p class="wait">${icon('shield-alert')}${state.role === 'doctor' ? 'Read the medical notes before any treatment.' : 'Ask the nurse or doctor before any treatment.'}</p>` : ''}
@@ -449,7 +481,7 @@
     const web = v.online && v.status === 'unsure' && !care() && i >= 0, same = web && D().people.find(x => digits(x.phone) === digits(v.phone) && x.name !== v.patient), maybe = web && !byName(v.patient) && (same || named(core(v.patient)));
     const also = v.status === 'here' && !i && D().visits.find(x => x.who === v.who && x.status === 'now' && !all.includes(x)), wait = also ? `${care() ? 'You are' : `${w} is`} still treating ${esc(also.patient)}. End that treatment first if it is finished.` : care() ? { booked: 'The front desk checks patients in when they arrive.', unsure: 'The front desk checks patients in when they arrive.', unbilled: left.length ? '' : 'Your part is done. The front desk takes the payment.', here: busy2 ? `Still with ${staff(busy2.who).short} for ${esc(busy2.service)}.` : '' }[v.status] : { here: busy2 ? `Now with ${staff(busy2.who).short}. ${w} is next.` : `${w} taps Start when the treatment begins.`, now: `${w} taps End treatment at the end.` }[i ? '' : v.status] || (waits(v) ? `Not ready to pay yet. Next: ${esc(left[0].service)} with ${staff(left[0].who).short}.` : '');
     $('panel').innerHTML = `<div class="panel">${panelHead(esc(v.patient))}<div class="pbody">${web ? `<p><span class="tag warn">Booked online</span></p>${maybe ? `<div class="answer ask" id="on-who"><p>${icon('users')}<span>${same ? `This number belongs to ${esc(same.name)}.` : `There is already a ${esc(maybe.name)} with another number.`} Is it the same person? If not, just go on.</span></p><button type="button" class="btn" data-webis="${id} ${maybe.id}">Yes, it is ${esc(maybe.name)}</button></div>` : ''}` : steps(v, i) || `<p><span class="tag ${st[1]}">${st[0]}</span></p>`}${v.status === 'now' ? ticker(v) : ''}${chain(v)}${facts([
-      ['When', `${v.iso ? date(v.iso, 1) : i ? DATES[i].full : 'Today'}, ${clock(v.t)} to ${clock(v.t + v.len)}`], ['Service', esc(v.service)], ['With', staff(v.who).name], ['Where', v.room + (serviceOf(v)?.machine ? `, ${serviceOf(v).machine}` : '')], ...(serviceOf(v)?.med && ['booked', 'unsure', 'here'].includes(v.status) ? [['Needed first', 'Assessment and signed consent']] : []),
+      ['When', `${v.iso ? date(v.iso, 1) : i ? DATES[i].full : 'Today'}, ${clock(v.t)} to ${clock(v.t + v.len)}`], ['Service', esc(v.service)], ['With', staff(v.who).name], ...toldLine(v), ['Where', v.room + (serviceOf(v)?.machine ? `, ${serviceOf(v).machine}` : '')], ...(serviceOf(v)?.med && ['booked', 'unsure', 'here'].includes(v.status) ? [['Needed first', 'Assessment and signed consent']] : []),
       ...(v.took ? [['Time taken', `${v.took} min, ${v.len} planned<br>${clock(v.began)} to ${clock(v.began + v.took)}`]] : []), ...(!care() && (v.phone || p) ? [['Mobile', esc(v.phone || p.phone)]] : []), ...(care() ? [] : v.status === 'noshow' ? sums(b0).paid ? [['Paid ahead', money(sums(b0).paid), 1]] : [] : payFacts(v)), ...(web ? [['WhatsApp', waWord(v)]] : []), ...(v.from && !care() ? [['How they booked', v.from + (v.online ? ', online' : '')]] : []), ...(v.note ? [['Note', esc(v.note)]] : []), ...(v.moved ? [['Moved', esc(v.moved)]] : [])])}
       ${web ? `<label for="on-text">Message to ${esc(firstOf(v))}</label><textarea id="on-text" rows="5">${esc(webText(v, i))}</textarea>` : ''}${wait ? `<p class="hintline">${icon('clock')}${wait}</p>` : ''}${care() ? '' : [ask, ...sums(b0).pays.filter(x => x.unchecked).map(x => D().tasks.find(t => t.payment === x.id))].filter(Boolean).map(t => owner() ? `<button class="btn big" data-task="${t.id}">${TASK[t.kind].title(t)}</button>` : t === ask ? `<p class="hintline">${icon('tag')}Asked the owner for ${offAmt(t)} off. No need to wait: the payment can go on.</p>` : '').join('')}
       <div class="links">${more ? `<button class="btn" data-more1="${id}">${icon('plus')}Add a treatment</button>` : ''}${early && !web ? go('Pay now or leave a deposit', 'btn') : ''}${!care() && b0.done ? go('See receipt', 'btn') : ''}${!care() && !b0.done && v.status === 'noshow' && sums(b0).paid ? go('Give it back or keep it', 'btn') : ''}${p && pid() !== p.id ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${!v.iso && !care() && page()[0] !== 'appointments' ? `<button class="btn" data-spot="${id}">See in calendar</button>` : ''}</div></div>
@@ -577,7 +609,9 @@
   const peek = (t, len) => { const { c, y, room, top } = seen(); if (y(t) < top + 8 || y(t + len) > top + room - 8) c.scrollTo({ top: y(t) - room * .3, behavior: 'instant' }); };
   const nowSeen = () => { const b = $('tonow'); if (!b) return; const { y, room, top } = seen(); b.hidden = !at01() || at01() === 1 || y(NOW) > top && y(NOW) < top + room; };
   const place = old => {
-    const r = $('reach'); if (r) r.scrollLeft = old.reach ?? r.scrollWidth * at01() - r.clientWidth * .3;
+    const r = $('reach'), hour = r && r.scrollWidth / 12;
+    // Start just before a full hour, so that its label is not cut in half
+    if (r) r.scrollLeft = old.reach ?? Math.max(0, Math.round((hour * 12 * at01() - r.clientWidth * .3) / hour) * hour - 20);
     if (!$('cal')) return;
     if (old.date === state.date) $('cal').scrollTop = old.top; else if (!state.date) toNow(); else { const l = dayVisits(state.date); $('cal').scrollTop = l.length ? seen().y(Math.min(...l.map(v => v.t)) - 20) : 0; }
     const g = ghosts()[0], f = state.fresh && visit(state.fresh); if (f) peek(f.t, f.len); else if (g) peek(g.t, g.len);
@@ -586,6 +620,9 @@
 
   /* ---------- Is this time free? ---------- */
   const service = id => SERVICES.find(s => s.id === id);
+  // 7:00 to 7:45 PM, or 11:30 AM to 12:15 PM
+  const during = (a, b) => { const x = clock(a), y = clock(b); return `${x.slice(-2) === y.slice(-2) ? x.slice(0, -3) : x} to ${y}`; };
+  const howLong = m => [m >= 60 ? `${Math.floor(m / 60)} h` : '', m % 60 ? `${m % 60} min` : ''].filter(Boolean).join(' ');
   // ₱1,999, from ₱1,699 when it depends on the size, or ₱219 per piece
   const costs = s => `${s.from ? 'from ' : ''}₱${plain(s.price)}${s.per ? ` per ${s.per}` : ''}`;
   const clash = (i, t, s, who, skip = [], name) => {
@@ -648,7 +685,7 @@
     return (verdict().list || []).map(x => ({ who: x.who, room: x.room, t: x.t, len: x.s.len, name }));
   };
   const nextDay = () => { for (let i = bk.day + 1; DATES[i]; i++) { const f = near(i, bk.t ?? OPEN, items(), bk.ids, bk.name)[0]; if (f) return { ...f, day: i }; } };
-  const offer = (o, day) => `<button type="button" class="btn" data-slot="${day} ${o.t} ${o.who}">${day !== bk.day ? `${DATES[day].full}, ` : ''}${clock(o.t)}<span>${staff(o.who).short}</span></button>`;
+  const offer = (o, day) => `<button type="button" class="btn" data-slot="${day} ${o.t} ${o.who}">${day !== bk.day ? `${DATES[day].full}, ` : ''}${items().length > 1 ? during(o.t, o.t + items().reduce((n, x) => n + service(x.sid).len, 0)) : clock(o.t)}<span>${staff(o.who).short}</span></button>`;
   const roomSay = r => r.replace('Doctor', 'the doctor');
   const answer = () => {
     const a = verdict(); if (!a) return '';
@@ -721,13 +758,13 @@
     const go = a?.list ? arrives() ? `Book and check in, ${clock(bk.t)}` : `${move ? 'Move to' : 'Book'} ${few && !move ? `${l.length} treatments, ` : ''}${bk.day !== 0 || move ? `${DATES[bk.day].wd} ${DATES[bk.day].n}, ` : ''}${clock(bk.t)}${few ? '' : ` with ${staff(a.who).short}`}` : move ? 'Move appointment' : join ? 'Add treatment' : 'Book appointment';
     const keep = $('panel').scrollTop, picking = !l.length || bk.pick != null, at = !l.length ? 0 : bk.pick;
     const picker = `<label for="bk-service">${at ? 'One more treatment' : 'Treatment'}</label><div class="search">${icon('search')}<input type="text" id="bk-service" value="${esc(bk.find || '')}" placeholder="Search the menu" autocomplete="off"${bad('service')}${bad('twice')}></div>${err('service', 'Choose a treatment.')}${err('twice', 'This treatment is already in the visit.')}<div id="bk-list">${treatments()}</div>${l.length ? '<button type="button" class="btn plain" data-do="nopick">Never mind</button>' : ''}`;
-    const card = (x, k) => { const s = service(x.sid), pk = packFor(bk.name, x.sid, bk.day), id = few || picking ? `bk-ch${k}` : 'bk-service'; return `<div class="chosen"><div><b>${s.name}</b><small>${s.gift ? `${s.len} min` : `${s.len} min, ${costs(s)}`}</small></div><button type="button" class="btn plain" id="${id}" data-retreat="${k}">Change</button>${few ? `<button type="button" class="icon" id="bk-rm${k}" data-untreat="${k}" aria-label="Remove ${esc(s.name)}">${icon('x')}</button>` : ''}</div>${s.med ? `<p class="uses first1">${icon('stethoscope')}Needs the doctor’s assessment and a signed consent first.</p>` : ''}${pk ? `<p class="uses">${icon('package')}Uses one session of the ${esc(pk.title)}. Nothing to pay.</p>` : ''}`; };
+    const card = (x, k) => { const s = service(x.sid), pk = packFor(bk.name, x.sid, bk.day), id = few || picking ? `bk-ch${k}` : 'bk-service'; return `<div class="chosen"><div><b>${s.name}</b><small>${s.gift ? `${s.len} min` : `${s.len} min, ${costs(s)}`}</small>${few && a?.list?.[k] ? `<small class="slot1">${during(a.list[k].t, a.list[k].t + s.len)}, ${staff(a.list[k].who).short}</small>` : ''}</div><button type="button" class="btn plain" id="${id}" data-retreat="${k}">Change</button>${few ? `<button type="button" class="icon" id="bk-rm${k}" data-untreat="${k}" aria-label="Remove ${esc(s.name)}">${icon('x')}</button>` : ''}</div>${s.med ? `<p class="uses first1">${icon('stethoscope')}Needs the doctor’s assessment and a signed consent first.</p>` : ''}${pk ? `<p class="uses">${icon('package')}Uses one session of the ${esc(pk.title)}. Nothing to pay.</p>` : ''}`; };
     const who = (x, k) => { const s = service(x.sid), n = k || ''; return s.who.length > 1 ? `<fieldset class="field"><legend>With${few ? ` <span>(${s.name})</span>` : ''}</legend><div class="picks">${['any', ...s.who].map(w => `<label><input type="radio" name="who${n}" id="w${n}-${w}" value="${w}"${w === x.who ? ' checked' : ''}><span>${w === 'any' ? 'Anyone free' : staff(w).short}</span></label>`).join('')}</div></fieldset>` : ''; };
     $('panel').innerHTML = `<form class="panel" id="book" novalidate autocomplete="off">${panelHead(move ? `Move ${esc(bk.name)}` : join ? `One more for ${esc(firstOf({ patient: bk.name }))}` : 'New appointment')}<div class="pbody">
-      ${move ? `<p>${l.map(x => service(x.sid).name).join(' and ')}, now on ${dayOf(bk.id) ? DATES[dayOf(bk.id)].full : 'today'} at ${clock(visit(bk.ids[0]).t)}.</p>` : join ? '' : `<div class="field">${bk.known ? `<label>Patient</label><div class="chosen"><div><b>${esc(bk.name)}</b><small>${esc(bk.phone)}</small></div><button type="button" class="btn plain" data-do="change">Change</button></div>` : `<label for="bk-name">Patient</label>${nameField('bk-name', bk.name, `${bad('name')}${bad('pick')}`)}${err('name', 'Choose a patient, or type the name of a new one.')}${err('pick', 'Choose the patient from the list, or add a new patient.')}`}</div>
+      ${move ? `<p>${l.map(x => service(x.sid).name).join(' and ')}, now on ${dayOf(bk.id) ? DATES[dayOf(bk.id)].full : 'today'} at ${clock(visit(bk.ids[0]).t)}.</p>` : join ? '' : `<div class="field">${bk.known ? `<label>Patient</label><div class="chosen"><div><b>${esc(bk.name)}</b><small>${esc(bk.phone)}</small></div><button type="button" class="btn plain" data-do="change">Change</button></div>` : `<label for="bk-name">Patient</label>${err('name', 'Who is it? Tap a name, or type a new one.')}${err('pick', 'Which one? Tap the name below, or add a new patient.')}${nameField('bk-name', bk.name, `${bad('name')}${bad('pick')}`)}`}</div>
       <div class="field" id="bk-new"${freshName() ? '' : ' hidden'}><label for="bk-phone">Mobile number <span>(new patient)</span></label><input type="tel" id="bk-phone" value="${esc(bk.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number, like 0917 123 4567.')}${bk.err === 'twin' ? `<div class="answer no" role="alert"><p>${icon('triangle-alert')}<span>This number belongs to ${esc(twin('', bk.phone).name)}.</span></p><button type="button" class="btn" data-known="${twin('', bk.phone).id}">Use ${esc(twin('', bk.phone).name)}</button></div>` : ''}${waTicks('bk', bk)}</div>`}
-      ${move ? '' : `<div class="field" id="bk-pick">${l.length && !(at === 0 && picking && !few) ? `<label>Treatment${few ? 's' : ''}</label>${l.map((x, k) => picking && k === at ? '' : card(x, k)).join('')}` : ''}${picking ? picker : join ? '' : `<button type="button" class="btn plain more1" id="bk-add" data-do="addtreat">${icon('plus')}Add another treatment</button>`}</div>`}
-      <div class="two field"><div><label for="bk-day">Day</label><button type="button" class="pickd" id="bk-day" data-pop="bkday" aria-expanded="${pop === 'bkday'}"${join ? ' disabled' : ''}>${bk.day ? `${DATES[bk.day].wd} ${date(DATES[bk.day].iso).replace(/ \d{4}$/, '')}` : 'Today'}${icon('chevron-down')}</button></div><div><label for="bk-time">Time</label><select id="bk-time"${bad('time')}><option value="">Choose</option>${times.map(t => `<option value="${t}"${t === bk.t ? ' selected' : ''}>${clock(t)}</option>`).join('')}</select></div>${pop === 'bkday' ? `<div class="inmonth">${month(bk.day, 'bkday')}</div>` : ''}</div>${err('time', a?.why ? 'That time is taken. Pick one of the free times.' : 'Choose a time.')}
+      ${move ? '' : `<div class="field" id="bk-pick">${l.length && !(at === 0 && picking && !few) ? `<label>Treatment${few ? `s <span>(one after the other, ${howLong(l.reduce((n, x) => n + service(x.sid).len, 0))})</span>` : ''}</label>${l.map((x, k) => picking && k === at ? '' : card(x, k)).join('')}` : ''}${picking ? picker : join ? '' : `<button type="button" class="btn plain more1" id="bk-add" data-do="addtreat">${icon('plus')}Add another treatment</button>`}</div>`}
+      <div class="two field"><div><label for="bk-day">Day</label><button type="button" class="pickd" id="bk-day" data-pop="bkday" aria-expanded="${pop === 'bkday'}"${join ? ' disabled' : ''}>${bk.day ? `${DATES[bk.day].wd} ${date(DATES[bk.day].iso).replace(/ \d{4}$/, '')}` : 'Today'}${icon('chevron-down')}</button></div><div><label for="bk-time">${few ? 'Start time' : 'Time'}</label><select id="bk-time"${bad('time')}><option value="">Choose</option>${times.map(t => `<option value="${t}"${t === bk.t ? ' selected' : ''}>${clock(t)}</option>`).join('')}</select></div>${pop === 'bkday' ? `<div class="inmonth">${month(bk.day, 'bkday')}</div>` : ''}</div>${err('time', a?.why ? 'That time is taken. Pick one of the free times.' : 'Choose a time.')}
       ${l.map(who).join('')}<div class="field" aria-live="polite">${answer()}</div>
       ${fixed ? '' : `<fieldset class="field" id="bk-from"${bad('from')}><legend>How did they book?${bk.known ? ' <span>(optional)</span>' : ''}</legend><div class="picks">${SOURCES.map((x, k) => `<label><input type="radio" name="from" id="fr-${k}" value="${x}"${x === bk.from ? ' checked' : ''}><span>${x}</span></label>`).join('')}</div>${err('from', 'Tap one. It shows the owner what brings new patients.')}${arrives() ? `<p class="uses">${icon('door-open')}They are here, so this checks them in too.</p>` : ''}${bk.jumped && !bk.day && bk.from === 'Walk-in' ? `<p class="uses">${icon('calendar-days')}A walk-in is for today, so the day is now today.</p>` : ''}</fieldset>
       <label for="bk-note">Note <span>(optional)</span></label><textarea id="bk-note">${esc(bk.note)}</textarea>`}</div>
@@ -757,7 +794,7 @@
     drawBook(focusId || document.activeElement?.id); draw();
   };
   const saveBook = () => {
-    const l = items(), fail = (k, id) => { bk.err = k; drawBook(id); $(id)?.scrollIntoView({ block: 'center' }); }, fresh1 = bk.mode === 'new'; let name = bk.name.trim().replace(/\s+/g, ' ');
+    const l = items(), fail = (k, id) => { bk.err = k; openList = id === 'bk-name' ? id : ''; drawBook(id); $(id)?.scrollIntoView({ block: 'center' }); }, fresh1 = bk.mode === 'new'; let name = bk.name.trim().replace(/\s+/g, ' ');
     if (fresh1 && !bk.known && !bk.fresh && named(name)) { const p = named(name); name = p.name; Object.assign(bk, { name, known: true, phone: p.phone }); }
     if (fresh1 && !bk.known && named(name) && mobile(bk.phone) && !twin('', bk.phone)) name = another(name);
     const a = verdict();
@@ -790,6 +827,8 @@
     state.date = day; bk = null;
     after1(said, first.id);
   };
+  // Somebody is correcting a field: what was wrong with it is no longer true, so the message and the red go at once
+  document.addEventListener('input', e => { const f = e.target, m = f.getAttribute('aria-invalid') && $(f.getAttribute('aria-describedby')); if (!m) return; m.textContent = ''; f.removeAttribute('aria-invalid'); });
   document.addEventListener('input', e => {
     if (!bk) return;
     const { id, value } = e.target;
@@ -1752,7 +1791,7 @@
   };
   const offer1 = () => {
     learn({ seen: 1 });
-    $('hello').innerHTML = `${art('day')}<div class="hbody"><h2 id="htitle" tabindex="-1">You are now ${care() ? `${role().who}, the ${role().job.toLowerCase()}` : owner() ? 'the owner' : 'at the front desk'}</h2><p>Would you like a short guide for this role? You can also open it later: tap Guide in the menu.</p></div><div class="hfoot"><button class="btn plain" data-hello="x">Not now</button><button class="btn main big" data-hello="0">Show me the guide</button></div>`;
+    $('hello').innerHTML = `${art('day')}<div class="hbody"><h2 id="htitle" tabindex="-1">You are now ${care() ? `${role().who}, the ${role().job.toLowerCase()}` : owner() ? 'the owner' : 'at the front desk'}</h2><p>Would you like a short guide for this role? You can also open it later: ${toGuide()}.</p></div><div class="hfoot"><button class="btn plain" data-hello="x">Not now</button><button class="btn main big" data-hello="0">Show me the guide</button></div>`;
     if (!$('hello').open) $('hello').showModal(); $('htitle').focus({ preventScroll: true });
   };
   $('hello').addEventListener('close', () => draw(page()[0] === 'guide' ? 'h1' : undefined));
@@ -1760,11 +1799,13 @@
   const tourEl = $('tour'), shade = $('tshade'), ring = $('tring'), coach = $('coach');
   const now1 = () => tour?.ch.steps[tour.i], quiet = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
   const ease1 = k => k < .5 ? 4 * k ** 3 : 1 - (2 - 2 * k) ** 3 / 2, mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
-  // The way to a page, as the person will walk it later: the three lines on a phone, the side menu on a computer
+  // The way to a page, as the person will walk it later: the bar at the bottom of a phone, the three lines on a tablet, the side menu on a computer
+  const tabbed = () => !!$('nav3').getClientRects().length, toGuide = () => tabbed() ? 'tap More, then Guide' : 'tap Guide in the menu';
   const road = on => {
     const home = role().pages[0], to = on.split('/')[0], name = PAGES.find(p => p[0] === to)[1]; if (to === home) return [];
-    const phone = !$('nav').getClientRects().length;
-    return [...phone ? [{ on: home, at: '#open-menu', tap: 1, until: '#menu[open]', h: 'Open the menu', p: 'Tap the three lines at the top.' }] : [],
+    const phone = !$('nav').getClientRects().length, tab = tabbed() && $('nav3').querySelector(`a[href="#${to}"]`);
+    if (tab) return [{ on: home, at: `#nav3 a[href="#${to}"]`, tap: 1, page: to, h: `Go to ${name}`, p: `Tap ${name} at the bottom of the screen.` }];
+    return [...phone ? [{ on: home, at: '#open-menu', tap: 1, until: '#menu[open]', h: 'Open the menu', p: tabbed() ? 'Tap More at the bottom of the screen.' : 'Tap the three lines at the top.' }] : [],
       { on: phone ? '' : home, at: `#nav a[href="#${to}"],#menu a[href="#${to}"]`, tap: 1, page: to, h: `Go to ${name}`, p: `Tap ${name} in the ${phone ? '' : 'side '}menu.` }];
   };
   const startTour = k => {
@@ -1793,7 +1834,7 @@
     const { ch, i } = tour, s = ch.steps[i], n = ch.steps.length, more = upNext(), all = guide().chapters, was = ch.steps[i - 1], peek = peeking();
     coach.className = s ? '' : 'end';
     coach.innerHTML = s ? `<div class="ctop"><span>${ch.title}</span><button class="icon" data-coach="leave" aria-label="Leave the guide">${icon('x')}</button></div><h2 id="ctitle" tabindex="-1">${peek ? 'Have a look' : s.h}</h2><p>${peek ? `This opens when you tap there. Tap ${i === n - 1 ? 'Finish' : 'Next'} to go on.` : s.p}</p><div class="cfoot"><span class="dotline" role="img" aria-label="Step ${i + 1} of ${n}">${ch.steps.map((_, x) => `<i class="${x === i ? 'on' : x < i ? 'was' : ''}"></i>`).join('')}</span>${i && !peek && !was.tap && !was.may && !was.did ? '<button class="btn plain" data-coach="back">Back</button>' : ''}${s.tap ? `<button class="btn" data-coach="press">${s.type ? 'Type it for me' : 'Do it for me'}</button>` : `<button class="btn main" data-coach="next">${i === n - 1 ? 'Finish' : 'Next'}</button>`}</div>`
-      : `<span class="big-check">${icon('check')}</span><h2 id="ctitle" tabindex="-1">${more < 0 ? 'You finished the guide!' : 'Chapter done'}</h2><p>${more < 0 ? 'You are ready to start. Tap Guide in the menu whenever you want to see a chapter again.' : ch.end}</p><div class="cfoot">${more >= 0 ? `<button class="btn main big" data-coach="more">Next: ${all[more].title}</button>` : ''}<button class="btn ${more < 0 ? 'main big' : 'plain'}" data-coach="leave">Back to the guide</button></div>`;
+      : `<span class="big-check">${icon('check')}</span><h2 id="ctitle" tabindex="-1">${more < 0 ? 'You finished the guide!' : 'Chapter done'}</h2><p>${more < 0 ? `You are ready to start. To see a chapter again, ${toGuide()}.` : ch.end}</p><div class="cfoot">${more >= 0 ? `<button class="btn main big" data-coach="more">Next: ${all[more].title}</button>` : ''}<button class="btn ${more < 0 ? 'main big' : 'plain'}" data-coach="leave">Back to the guide</button></div>`;
   };
   // The old note fades, the new one is written, then the light sets off
   const arrive = () => {
@@ -1810,7 +1851,7 @@
       let box = t.parentElement; while (box && box !== document.body && !(/auto|scroll/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight + 1)) box = box.parentElement;
       if (box && box !== document.body) t.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
       const r = rectOf(t), room = innerHeight - coach.offsetHeight - 40, top = Math.max(24, (room - r.height) / 2);
-      if (!t.closest('#panel,#menu,.side,.toast') && !(box && box !== document.body && innerWidth >= 700) && (r.top < 20 || r.bottom > room)) scrollBy({ top: r.top - top, behavior: 'instant' });
+      if (!t.closest('#panel,#menu,.side,.top,.toast') && !(box && box !== document.body && innerWidth >= 700) && (r.top < 20 || r.bottom > room)) scrollBy({ top: r.top - top, behavior: 'instant' });
     }
     const moves = all.map(([e, y, x]) => { const m = { e, y, x, y2: e.scrollTop, x2: e.scrollLeft }; if (!quiet()) e.scrollTo({ top: y, left: x, behavior: 'instant' }); return m; }).filter(m => m.y !== m.y2 || m.x !== m.x2);
     const far = moves.reduce((a, m) => a + m.y2 - m.y, 0), anew = place !== tour.place, had = tour.now; tour.place = place;
@@ -1933,15 +1974,19 @@
   addEventListener('resize', fit);
   document.fonts?.ready.then(fit);
   const draw = focusId => {
+    D().told ||= seenDay(D().visits);
     const pub = location.hash === '#book'; document.body.classList.toggle('pub', pub); // the patients' page needs no sign-in
     if (pub) { document.body.classList.add('out'); document.body.classList.remove('night'); const f = focusId || document.activeElement?.id; $('view').innerHTML = bookPage(); if (f) $(f)?.focus({ preventScroll: true }); window.claude?.hot?.snapshot?.(() => tour ? JSON.parse(tour.back) : state); return; }
     document.body.classList.toggle('out', !state.in); if (!state.in) { document.body.classList.remove('night'); grow = true; }
     if (!state.in) { const f = focusId || document.activeElement?.id; $('view').innerHTML = gate(); if (f) $(f)?.focus({ preventScroll: true }); window.claude?.hot?.snapshot?.(() => tour ? JSON.parse(tour.back) : state); return; }
-    const p = page(), n = urgent().length, tp = toPay().filter(want).length, todo1 = state.role === 'desk' ? toDesk().length + webAsks().length : 0;
+    const p = page(), n = urgent().length, tp = toPay().filter(want).length, todo1 = state.role === 'desk' ? toDesk().length + webAsks().length : 0, new1 = care() ? news1(role().staff).length : 0;
     const keep = focusId || document.activeElement?.id, old = { date: $('cal') ? state.shown : null, top: $('cal')?.scrollTop, reach: $('reach')?.scrollLeft };
     $('view').innerHTML = p[0] === 'today' ? today() : p[0] === 'appointments' ? appointments() : p[0] === 'patients' ? (person(pid()) ? patientPage(person(pid())) : patients()) : p[0] === 'checkout' ? (cur() ? billPage(cur()) : checkout()) : p[0] === 'myday' ? myday() : p[0] === 'reports' ? reports() : p[0] === 'online' ? onlinePage() : p[0] === 'guide' ? guidePage() : closing();
     const lit = p[0] === 'reports'; document.body.classList.toggle('night', lit); $('view').classList.toggle('grow', lit && grow); if (lit && grow) climb(); grow = !lit;
-    $('nav').innerHTML = $('nav2').innerHTML = PAGES.filter(p => p[0] !== 'guide' && role().pages.includes(p[0])).map(([id, name, ic]) => `<li><a href="#${id}"${id === p[0] ? ' aria-current="page"' : ''}>${icon(ic)}${name}${id === 'today' && n ? `<b aria-label="${plural(n, 'task')} waiting">${n}</b>` : id === 'appointments' && todo1 ? `<b aria-label="${todo1} to answer">${todo1}</b>` : id === 'checkout' && tp ? `<b aria-label="${tp} ready to pay">${tp}</b>` : ''}</a></li>`).join('');
+    // On a phone the first four pages are always in sight at the bottom, and the rest is under More
+    const his1 = PAGES.filter(p => p[0] !== 'guide' && role().pages.includes(p[0])), main4 = his1.slice(0, 4), out4 = x => !main4.some(m => m[0] === x);
+    const links = (l, mark) => l.map(([id, name, ic]) => `<li${mark && !out4(id) ? ' class="intab"' : ''}><a href="#${id}"${id === p[0] ? ' aria-current="page"' : ''}>${icon(ic)}${name}${id === 'today' && n ? `<b aria-label="${plural(n, 'task')} waiting">${n}</b>` : id === 'appointments' && todo1 ? `<b aria-label="${todo1} to answer">${todo1}</b>` : id === 'myday' && new1 ? `<b aria-label="${new1} new for you">${new1}</b>` : id === 'checkout' && tp ? `<b aria-label="${tp} ready to pay">${tp}</b>` : ''}</a></li>`).join('');
+    $('nav').innerHTML = links(his1); $('nav2').innerHTML = links(his1, 1); $('nav3').innerHTML = links(main4); $('open-menu').classList.toggle('on', out4(p[0]));
     $('where').textContent = p[1]; const foot = `<div class="sidefoot">${guideLink()}${sndBtn()}</div>`; $('me').innerHTML = foot + tryAs('role'); $('me2').innerHTML = foot + tryAs('role2'); $('view').classList.toggle('roomy', p[0] === 'appointments');
     fit(); place(old); state.shown = state.date;
     if (keep && $('view').contains($(keep))) $(keep).focus({ preventScroll: true });
@@ -1977,6 +2022,7 @@
     // Someone who treats finished a patient: whoever takes the money hears about it
     const n = state.news && visit(state.news); let hear = !care() && n && n.status === 'unbilled' && !waits(n) && page()[0] !== 'close' ? () => toast(`${n.patient} is finished. ${peso(want(bill(n.id)))} to pay.`, `checkout/${n.id}`, 1) : null, rings = as === 'desk' ? toDesk().filter(c => !c.rang) : []; if (!care()) state.news = '';
     if (rings.length) { rings.forEach(c => { c.rang = 1; }); const c = rings[0]; hear ||= () => toast(rings.length > 1 ? `${rings.length} new notes from the owner.` : ['call', 'text'].includes(c.kind) ? `The owner asks you to ${c.kind === 'call' ? 'call' : 'message'} ${c.patient}.` : `The owner: ${callLine(c).toLowerCase().replace(/ (am|pm)$/, x => x.toUpperCase())}, ${c.patient}.`, page()[0] === 'appointments' ? '' : 'appointments', 1); }
+    if (care()) { const l = news1(role().staff).filter(g => !(D().rang ||= {})[`${as} ${g.kind} ${g.list.map(x => `${x.id} ${x.v?.t}`)}`]); l.forEach(g => { D().rang[`${as} ${g.kind} ${g.list.map(x => `${x.id} ${x.v?.t}`)}`] = 1; }); if (l.length) hear = () => toast(l.length > 1 ? `${l.length} changes to your day.` : `${l[0].patient}: ${newsWord(l[0]).toLowerCase().replace(/ (am|pm)$/, x => x.toUpperCase())}.`, page()[0] === 'myday' ? '' : 'myday', 1); }
     const to = home ? role().pages[0] : page()[0];
     if (to !== location.hash.slice(1).split('/')[0]) { next = hear; location.hash = to; } else hear && setTimeout(hear);
     if (home && as !== 'owner') state.date = 0;
