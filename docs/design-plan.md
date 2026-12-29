@@ -114,10 +114,27 @@ Taps, menus and moving through the guide are silent. Only a result is heard: som
 - It can be used with a keyboard, and the text is easy to read.
 - `checks/run.sh` passes.
 
+## Online booking
+
+Patients book from one link. The clinic puts that link on its Google Maps profile, and it also works on Facebook, Instagram and Viber.
+
+- **The patient** chooses a treatment, a day and a time, then types a name and a mobile number. No account, no password, no payment.
+- **Only times that really work are shown.** The right person, room and machine must all be free, at least two hours from now and up to four weeks ahead.
+- **The time is kept straight away, but it waits for a yes.** It arrives at the front desk as "Booked online" and "Not confirmed". One button confirms it and copies a message for the patient.
+- **The patient never learns anything about other patients,** or whether their own number is already on file. Only the front desk sees that.
+- **The owner decides** which treatments can be booked online, whether prices show, and can close online booking with one switch.
+
+The link in the practice version is an example. It goes on Google Maps only when the real app saves bookings, because until then nobody would receive them.
+
 ## Next
 
 1. The people who will use it try the practice version, and we fix where they get stuck.
 2. Then the real app: saved data, real sign-in and automatic backups. Few moving parts, with hosting that someone else keeps running.
-3. Later: treatment and consent forms, stock, staff and commissions, expenses, and an Excel file for the accountant.
+3. Then, in this order:
+   - **Signing the consent form.** When a patient arrives, new or already on file, the front desk hands over a tablet. The patient sees only their own form, reads it, signs with a finger and hands it back. The tablet then locks until staff unlock it.
+   - **Discounts of any size.** Type a percentage or an amount in pesos, not only 5, 10, 15 or 20 %. Small ones apply at once, bigger ones ask the owner, and the payment never has to wait.
+   - **The menu, for owners.** Change prices, add or hide treatments, and choose what patients see online. A new price counts for new bookings only, and old bills keep the old price.
+   - **Stock.** What is on the shelf, what is running low, and what each treatment uses.
+4. Later: staff and commissions, expenses, and an Excel file for the accountant.
 
 Patient data belongs in a locked database. It never goes in this repository.
