@@ -120,7 +120,7 @@ const GUIDE = {
       { id: 'off', part: 1, icon: 'tag', title: 'A patient asks for a discount', line: 'What you can give, and when to ask', end: 'The patient can pay and go. You do not have to wait for the owner.', steps: [
         { on: 'checkout', at: 'a[href="#checkout/v3"]', tap: 1, until: '#add-off', h: 'Trisha asks for a discount', p: 'Tap Trisha’s name to open the bill.' },
         { at: '#add-off', tap: 1, until: '#off', h: 'Open Discount', p: 'It is under the bill. Tap Discount.' },
-        { at: '#off .picks', let: '#off .picks label:nth-child(3)', press: '#off .picks label:nth-child(3) input', tap: 1, h: 'How much?', p: 'You can give 5% or 10% yourself. For 15% or 20%, the owner has to agree. Tap 15% to try it.' },
+        { at: '#off-much', let: '#off [data-off="15"]', press: '#off [data-off="15"]', tap: 1, h: 'How much?', p: 'Type any percentage or amount in pesos, or tap one below. Up to 10% you can give yourself. For more, the owner has to agree. Tap 15% to try it.' },
         { at: '#off-why', tap: 1, type: 'Tenth visit this year', h: 'Write the reason', p: 'A few words are enough. They help the owner decide.' },
         { at: '#off-go', tap: 1, gone: '#panel[open]', h: 'Ask the owner', p: 'Tap this button. The owner sees your question right away.' },
         { at: '.till', free: 1, keep: 1, h: 'Trisha can already pay', p: 'Take the lower price now. If the owner says no, the app shows how much Trisha still has to pay.' },

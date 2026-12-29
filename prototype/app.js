@@ -54,13 +54,15 @@
   const look = v => care() && v.status === 'unbilled' ? STATUS.done : [v.status === 'unbilled' && held(bill(v.id)) ? 'Owner to decide' : partPaid(v) ? 'Part paid' : STATUS[v.status][0], STATUS[v.status][1]];
 
   /* ---------- What each task says ---------- */
-  const cut = t => t.price * t.pct / 100;
+  // A discount always keeps its share of the bill (pct). When pesos were typed, those are kept too, and are what people read.
+  const cutOn = (x, sub) => r2(Math.min(x.base ?? x.price, sub) * x.pct / 100), cut = t => cutOn(t, t.price);
+  const offAmt = (x, sub = Infinity) => x.pesos ? `₱${plain(cutOn(x, sub))}` : `${+x.pct.toFixed(2)}%`;
   const TASK = {
     close: { icon: 'wallet' },
     discount: {
-      icon: 'tag', title: t => `Approve a ${t.pct}% discount?`,
+      icon: 'tag', title: t => `Approve ${offAmt(t)} off?`,
       line: t => `${esc(t.patient)}, ${esc(t.service)}. ${money(t.price)} becomes ${money(t.price - cut(t))}.`,
-      facts: t => [['Patient', esc(t.patient)], ['Service', esc(t.service)], ['Normal price', money(t.price)], [`Discount, ${t.pct}%`, money(-cut(t))], ['Patient pays', money(t.price - cut(t)), 1], ['Asked by', `${t.by}, ${clock(t.t)}`], ['Reason given', esc(t.why)]],
+      facts: t => { const b = bill(t.bill || t.visit), sub = b ? sums(b).sub : t.price, c = cutOn(t, sub); return [['Patient', esc(t.patient)], ['Service', esc(b ? what(b) : t.service)], ['Normal price', money(sub)], [`Discount, ${t.pesos ? 'about ' : ''}${t.pesos ? Math.round(t.pct) || 'under 1' : +t.pct.toFixed(2)}%`, money(-c)], ['Patient pays', money(sub - c), 1], ['Asked by', `${t.by}, ${clock(t.t)}`], ['Reason given', esc(t.why)]]; },
       yes: 'Approve discount', no: 'Decline', noNeedsNote: 'Write a short reason, so the front desk can explain it to the patient.',
     },
     refund: {
@@ -100,10 +102,10 @@
     const v = t.visit && visit(t.visit), d = D();
     let said;
     if (t.kind === 'discount') {
-      const b = bill(t.bill || t.visit); if (b) b.off = { pct: t.pct, base: t.price, why: t.why, state: yes ? 'ok' : 'no' };
-      if (yes) { if (v && !v.pack) { v.full = v.full || v.price; v.price = r2(v.full * (1 - t.pct / 100)); v.pay = `To pay ${peso(v.price)}, ${t.pct}% discount approved`; } said = `Approved ${t.pct}% discount for ${t.patient}`; }
-      else { if (v) v.pay = 'Discount declined'; said = `Declined ${t.pct}% discount for ${t.patient}`; }
-      if (yes && b && !b.done) { d.tasks = d.tasks.filter(x => x !== t); const s = sums(b); if (!s.due && s.pays.length) { finishBill(b); b.just = false; } } // already paid at the lower price
+      const b = bill(t.bill || t.visit); if (b) b.off = { pct: t.pct, pesos: t.pesos, base: t.price, why: t.why, state: yes ? 'ok' : 'no' };
+      if (yes) { if (v && !v.pack) { v.full = v.full || v.price; v.price = r2(v.full - v.full * t.pct / 100); v.pay = `To pay ${peso(v.price)}, ${offAmt(t)} discount approved`; } said = `Approved ${offAmt(t)} discount for ${t.patient}`; }
+      else { if (v) v.pay = 'Discount declined'; said = `Declined ${offAmt(t)} discount for ${t.patient}`; }
+      if (yes && b && !b.done) { d.tasks = d.tasks.filter(x => x !== t); if (!sums(b).due && !needsName(b)) { finishBill(b); b.just = false; } } // already paid at the lower price, or free
     } else if (t.kind === 'refund') {
       if (yes) { d.payments.push({ how: t.how, amount: -t.amount, bill: t.bill, t: NOW, by: 'Owner' }); if (t.how === 'Cash') d.close.counted = null; said = `Approved ${peso(t.amount)} refund for ${t.patient}`; }
       else said = `Declined ${peso(t.amount)} refund for ${t.patient}`;
@@ -165,7 +167,7 @@
 
   // Tasks: one line of what, one line of why, the amount on the right
   const BRIEF = {
-    discount: t => [`${t.pct}% discount for ${t.patient}`, t.why, -cut(t)],
+    discount: t => [`${offAmt(t)} discount for ${t.patient}`, t.why, -cut(t)],
     refund: t => [`Refund for ${t.patient}`, t.why, t.amount],
     gcash: t => [`${t.how || 'GCash'} from ${t.patient}`, t.missing ? 'Not found yet. Open to sort it out.' : 'Check that it arrived', t.amount],
     extend: t => [`More time for ${t.patient}`, `${plural(t.left, 'unused session')}. ${t.why}`, null],
@@ -339,7 +341,7 @@
     if (!v.price && !s.pays.length) return [['Payment', esc(v.pay)]];
     const how = s.pays.map(p => `${p.amount < 0 ? 'Refund, ' : ''}${p.how} ${peso(Math.abs(p.amount))}${p.unchecked ? ', not checked yet' : ''}`).join('<br>');
     if (b.done) return [['Paid', money(s.paid), 1], ['How', how], ['Taken by', `${s.pays[0]?.by || 'Front desk'}, ${clock(b.done)}`], ['Invoice', b.invoice ? esc(b.invoice) : 'No number yet']];
-    return [['Price', money(v.full || v.price)], ...(s.cutBy ? [[`Discount, ${b.off.pct}%`, money(-s.cutBy)]] : []), ...(s.paid ? [['Paid ahead', how]] : []), ['To pay', money(s.due), 1]];
+    return [['Price', money(v.full || v.price)], ...(s.cutBy ? [[b.off.pesos ? 'Discount' : `Discount, ${offAmt(b.off)}`, money(-s.cutBy)]] : []), ...(s.paid ? [['Paid ahead', how]] : []), ['To pay', money(s.due), 1]];
   };
   const openVisit = id => {
     const v = visit(id), st = look(v), i = v.iso ? -99 : dayOf(id), ask = D().tasks.find(t => t.visit === id && t.kind === 'discount'), p = byName(v.patient), b0 = bill(id), here = cur()?.visit === id, due = sums(b0).due;
@@ -356,7 +358,7 @@
     $('panel').innerHTML = `<div class="panel">${panelHead(esc(v.patient))}<div class="pbody">${web ? `<p><span class="tag warn">Booked online</span></p>` : steps(v, i) || `<p><span class="tag ${st[1]}">${st[0]}</span></p>`}${facts([
       ['When', `${v.iso ? date(v.iso, 1) : i ? DATES[i].full : 'Today'}, ${clock(v.t)} to ${clock(v.t + v.len)}`], ['Service', esc(v.service)], ['With', staff(v.who).name], ['Where', v.room + (v.short === 'Laser' ? ', laser machine' : '')],
       ...(v.phone || p ? [['Mobile', esc(v.phone || p.phone)]] : []), ...(care() || v.status === 'noshow' ? [] : payFacts(v)), ...(v.note ? [['Note', esc(v.note)]] : []), ...(v.moved ? [['Moved', esc(v.moved)]] : [])])}
-      ${web ? `${same || p ? `<p class="hintline">${icon('users')}<span>${same ? `This number belongs to ${esc(same.name)}.` : `There is already a ${esc(p.name)} with another number. Ask if it is the same person.`}</span></p>` : ''}<label for="on-text">Message to ${esc(firstOf(v))}</label><textarea id="on-text" rows="5">${esc(webText(v, i))}</textarea>` : ''}${wait ? `<p class="hintline">${icon('clock')}${wait}</p>` : ''}${care() ? '' : [ask, ...sums(b0).pays.filter(x => x.unchecked).map(x => D().tasks.find(t => t.payment === x.id))].filter(Boolean).map(t => owner() ? `<button class="btn big" data-task="${t.id}">${TASK[t.kind].title(t)}</button>` : t === ask ? `<p class="hintline">${icon('tag')}Asked the owner for ${t.pct}% off. No need to wait: the payment can go on.</p>` : '').join('')}
+      ${web ? `${same || p ? `<p class="hintline">${icon('users')}<span>${same ? `This number belongs to ${esc(same.name)}.` : `There is already a ${esc(p.name)} with another number. Ask if it is the same person.`}</span></p>` : ''}<label for="on-text">Message to ${esc(firstOf(v))}</label><textarea id="on-text" rows="5">${esc(webText(v, i))}</textarea>` : ''}${wait ? `<p class="hintline">${icon('clock')}${wait}</p>` : ''}${care() ? '' : [ask, ...sums(b0).pays.filter(x => x.unchecked).map(x => D().tasks.find(t => t.payment === x.id))].filter(Boolean).map(t => owner() ? `<button class="btn big" data-task="${t.id}">${TASK[t.kind].title(t)}</button>` : t === ask ? `<p class="hintline">${icon('tag')}Asked the owner for ${offAmt(t)} off. No need to wait: the payment can go on.</p>` : '').join('')}
       <div class="links">${early && !web ? go('Pay now or leave a deposit', 'btn') : ''}${!care() && b0.done ? go('See receipt', 'btn') : ''}${p && pid() !== p.id ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${!v.iso && !care() && page()[0] !== 'appointments' ? `<button class="btn" data-spot="${id}">See in calendar</button>` : ''}</div></div>
       <div class="pfoot">${web ? `<button class="btn main big" id="on-yes" data-webyes="${id}">Confirm and copy message</button><div class="mini">${move}</div>` : `${first}${rest ? `<div class="mini">${rest}</div>` : ''}`}${canCancel ? `<button class="btn drop big" data-cancel="${id}">Cancel appointment</button>` : ''}${web || first || rest ? '' : '<button class="btn big" data-do="close">Close</button>'}</div></div>`;
     show(true);
@@ -895,14 +897,14 @@
     return out;
   };
   const sums = b => {
-    const sub = r2(lines(b).reduce((a, l) => a + l.price, 0)), o = b.off, cutBy = o?.state === 'ok' ? r2(Math.min(o.base, sub) * o.pct / 100) : 0, total = r2(sub - cutBy);
+    const sub = r2(lines(b).reduce((a, l) => a + l.price, 0)), o = b.off, cutBy = o?.state === 'ok' ? cutOn(o, sub) : 0, total = r2(sub - cutBy);
     const pays = D().payments.filter(p => p.bill === b.id), paid = r2(sum(pays));
     return { sub, cutBy, total, pays, paid, due: b.done ? 0 : Math.max(0, r2(total - paid)), over: b.done ? 0 : Math.max(0, r2(paid - total)) };
   };
   const dueOf = v => sums(bill(v.id)).due;
   const partPaid = v => v.status === 'unbilled' && sums(bill(v.id)).paid > 0;
   // While the owner thinks about a discount, the desk can already take the lower price. The rest waits.
-  const want = b => { const { due } = sums(b), ask = asked(b); return ask ? Math.max(0, r2(due - cut(ask))) : due; };
+  const want = b => { const { due, sub } = sums(b), ask = asked(b); return ask ? Math.max(0, r2(due - cutOn(ask, sub))) : due; };
   const held = b => !!b && !b.done && !!asked(b) && sums(b).due > 0 && !want(b);
   const drafts = () => Object.values(D().bills).filter(b => !b.visit && !b.done && (b.items.length || sums(b).paid));
   const toPay = () => [...D().visits.filter(v => v.status === 'unbilled').sort((a, b) => a.t - b.t).map(v => bill(v.id)), ...drafts()];
@@ -911,11 +913,11 @@
   const face = (n, big) => `<span class="face ${big || ''}">${n ? initials(n) : icon('shopping-bag')}</span>`;
 
   /* ---------- Checkout: who is paying ---------- */
-  const billRow = (b, tag) => { const s = sums(b), v = ofVisit(b), ask = asked(b), nudge = !owner() && D().tasks.some(t => t.asked && t.visit === b.id); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${nudge ? '<span class="tag warn">The owner is asking</span>' : held(b) ? '<span class="tag warn">Owner to decide</span>' : ask ? `<span class="tag warn">${owner() ? `Approve ${ask.pct}% off?` : `Asked for ${ask.pct}% off`}</span>` : s.paid && s.due ? '<span class="tag warn">Part paid</span>' : tag && v ? `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>` : ''}<span class="amt">${s.due ? money(s.due) : s.paid ? 'Paid ahead' : lines(b).some(l => l.free) ? 'Package' : money(0)}</span>${icon('chevron-right')}</a></li>`; };
+  const billRow = (b, tag) => { const s = sums(b), v = ofVisit(b), ask = asked(b), nudge = !owner() && D().tasks.some(t => t.asked && t.visit === b.id); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${nudge ? '<span class="tag warn">The owner is asking</span>' : held(b) ? '<span class="tag warn">Owner to decide</span>' : ask ? `<span class="tag warn">${owner() ? `Approve ${offAmt(ask)} off?` : `Asked for ${offAmt(ask)} off`}</span>` : s.paid && s.due ? '<span class="tag warn">Part paid</span>' : tag && v ? `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>` : ''}<span class="amt">${s.due ? money(s.due) : s.paid ? 'Paid ahead' : lines(b).some(l => l.free) ? 'Package' : money(0)}</span>${icon('chevron-right')}</a></li>`; };
   const checkout = () => {
     const now = toPay().filter(want), fix = Object.values(D().bills).filter(b => held(b) || sums(b).pays.some(lost)), soon = D().visits.filter(v => ['now', 'here'].includes(v.status) && !bill(v.id).done && !held(bill(v.id))).sort((a, b) => a.t - b.t).map(v => bill(v.id)), paidList = Object.values(D().bills).filter(b => b.done && !fix.includes(b)).sort((a, b) => b.done - a.done);
     return `<div class="bar"><div class="head"><h1 tabindex="-1" id="h1">Checkout</h1></div><div class="does"><button class="btn main" id="sale" data-do="sale">${icon('plus')}New sale</button></div></div>
-      <div class="grid even"><div class="stack">${fix.length ? `<section class="card"><h2>To sort out</h2><ul class="lines">${fix.map(b => `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${held(b) ? `Paid ${peso(sums(b).paid)}. The ${asked(b).pct}% discount needs the owner’s OK` : `${sums(b).pays.find(lost).how} payment never arrived`}</small></span>${held(b) ? '<span class="tag warn">Owner to decide</span>' : '<span class="tag bad">Not found</span>'}<span class="amt">${money(held(b) ? sums(b).due : sums(b).pays.find(lost).amount)}</span>${icon('chevron-right')}</a></li>`).join('')}</ul></section>` : ''}<section class="card"><h2>Ready to pay ${count(now.length)}</h2>${now.length ? `<ul class="lines">${now.map(b => billRow(b)).join('')}</ul>` : `<div class="clear"><span class="mark">${icon('check')}</span><div><h3>Everyone has paid</h3><p>Patients appear here when their treatment is finished.</p></div></div>`}</section>
+      <div class="grid even"><div class="stack">${fix.length ? `<section class="card"><h2>To sort out</h2><ul class="lines">${fix.map(b => `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${held(b) ? `${sums(b).paid ? `Paid ${peso(sums(b).paid)}. ` : ''}The ${offAmt(asked(b))} discount needs the owner’s OK` : `${sums(b).pays.find(lost).how} payment never arrived`}</small></span>${held(b) ? '<span class="tag warn">Owner to decide</span>' : '<span class="tag bad">Not found</span>'}<span class="amt">${money(held(b) ? sums(b).due : sums(b).pays.find(lost).amount)}</span>${icon('chevron-right')}</a></li>`).join('')}</ul></section>` : ''}<section class="card"><h2>Ready to pay ${count(now.length)}</h2>${now.length ? `<ul class="lines">${now.map(b => billRow(b)).join('')}</ul>` : `<div class="clear"><span class="mark">${icon('check')}</span><div><h3>Everyone has paid</h3><p>Patients appear here when their treatment is finished.</p></div></div>`}</section>
       ${soon.length ? `<section class="card"><h2>Still in the clinic</h2><ul class="lines">${soon.map(b => billRow(b, 1)).join('')}</ul></section>` : ''}</div>
       <section class="card"><h2>Paid today ${paidList.length ? `<span class="num">${paidList.length}</span>` : ''}</h2>${paidList.length ? `<ul class="lines">${paidList.map(b => { const s = sums(b), back = s.pays.some(p => p.amount < 0); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${s.pays.some(p => p.unchecked) ? '<span class="tag warn">Not checked</span>' : back ? '<span class="tag">Refunded</span>' : !b.invoice && s.total ? '<span class="tag warn">No invoice</span>' : ''}<span class="ways-used">${[...new Set(s.pays.map(p => p.how))].map(h => `<span title="${h}">${icon(HOW[h])}<span class="sr">${h}</span></span>`).join('')}</span><span class="amt">${s.pays.length ? money(s.paid) : 'Package'}</span></a></li>`; }).join('')}</ul>` : '<p class="note">No payments yet today.</p>'}</section></div>${practice()}`;
   };
@@ -951,21 +953,21 @@
         ${b.just ? `<a class="btn main big" href="#${backTo()}">Back to ${placeName(backTo())}</a>` : ''}${b.patient && byName(b.patient) ? `<button class="btn big" data-bookfor="${byName(b.patient).id}">${icon('calendar-plus')}Book next appointment</button>` : ''}
         ${back ? owner() ? `<button class="btn big" data-task="${back.id}">Answer the refund request, ${peso(back.amount)}</button>` : `<p class="wait">${icon('clock')}Asked the owner for a refund of ${peso(back.amount)}</p>` : left > 0 && !shutDay() ? '<button class="btn plain big" id="refund" data-do="refund">Refund</button>' : ''}</section>`;
     }
-    const extras = s.cutBy || s.paid, off15 = ask ? r2(cut(ask)) : 0, back1 = `<a class="btn main big" href="#${backTo()}">Back to ${placeName(backTo())}</a>`;
-    const askBox = !ask || shutDay() ? '' : owner() ? `<div class="answer ask"><p>${icon('tag')}<span>${esc(ask.by)} asks for ${ask.pct}% off. “${esc(ask.why)}”</span></p><div class="ifyes"><span>${peso(ask.price)} becomes</span><b>${money(ask.price - off15)}</b></div><div class="mini"><button type="button" class="btn" data-okoff="${ask.id}">Approve</button><button type="button" class="btn" data-task="${ask.id}">Decline</button></div></div>`
-      : `<div class="answer ask"><p>${icon('tag')}<span>${held(b) ? `The patient can go. ${peso(off15)} waits for the owner’s answer, and this bill finishes by itself when they say yes.` : `Asked the owner for ${ask.pct}% off. No need to wait: take ${peso(want(b))} now. If they say no, ${peso(off15)} is left to pay.`}</span></p><button type="button" class="btn" data-do="fullprice">Take the full price instead</button></div>`;
-    return `<section class="card till"><p class="lab">${!some ? 'Nothing on the bill yet' : held(b) ? 'Paid' : s.paid && !s.due ? 'Paid ahead' : s.paid ? 'Left to pay' : 'To pay'}</p>${some ? `<p class="due" id="due">${money(held(b) || s.paid && !s.due ? s.paid : want(b))}</p>` : ''}
-      ${s.paid ? splitBar(s) : ''}${extras ? `<ul class="got">${s.cutBy ? `<li>${icon('tag')}<span>${b.off.pct}% discount</span><b>${money(-s.cutBy)}</b></li>` : ''}${payRows(s, b)}</ul>` : ''}${s.pays.filter(lost).map(p => lostBox(p)).join('')}${s.over ? `<p class="wait">${icon('undo-2')}${peso(s.over)} was paid too much. Ask for a refund after finishing.</p>` : ''}
+    const extras = s.cutBy || s.paid, less = ask ? cutOn(ask, s.sub) : 0, back1 = `<a class="btn main big" href="#${backTo()}">Back to ${placeName(backTo())}</a>`;
+    const askBox = !ask || shutDay() ? '' : owner() ? `<div class="answer ask"><p>${icon('tag')}<span>${esc(ask.by)} asks for ${offAmt(ask)} off. “${esc(ask.why)}”</span></p><div class="ifyes"><span>${peso(s.sub)} becomes</span><b>${money(s.sub - less)}</b></div><div class="mini"><button type="button" class="btn" data-okoff="${ask.id}">Approve</button><button type="button" class="btn" data-task="${ask.id}">Decline</button></div></div>`
+      : `<div class="answer ask"><p>${icon('tag')}<span>${held(b) ? `The patient can go. ${peso(less)} waits for the owner’s answer, and this bill finishes by itself when they say yes.` : `Asked the owner for ${offAmt(ask)} off. No need to wait: take ${peso(want(b))} now. If they say no, ${peso(less)} is left to pay.`}</span></p><button type="button" class="btn" data-do="fullprice">Take the full price instead</button></div>`;
+    return `<section class="card till"><p class="lab">${!some ? 'Nothing on the bill yet' : held(b) ? s.paid ? 'Paid' : 'To pay now' : s.paid && !s.due ? 'Paid ahead' : s.paid ? 'Left to pay' : 'To pay'}</p>${some ? `<p class="due" id="due">${money(held(b) || s.paid && !s.due ? s.paid : want(b))}</p>` : ''}
+      ${s.paid ? splitBar(s) : ''}${extras ? `<ul class="got">${s.cutBy ? `<li>${icon('tag')}<span>${b.off.pesos ? 'Discount' : `${offAmt(b.off)} discount`}</span><b>${money(-s.cutBy)}</b></li>` : ''}${payRows(s, b)}</ul>` : ''}${s.pays.filter(lost).map(p => lostBox(p)).join('')}${s.over ? `<p class="wait">${icon('undo-2')}${peso(s.over)} was paid too much. Ask for a refund after finishing.</p>` : ''}
       ${!some ? `<p class="hintline">${icon('plus')}Add a product or package first.</p>` : shutDay() ? `<p class="wait">${icon('lock')}Today is closed, so no more payments can be added to it.</p>` : held(b) ? askBox + back1 : s.due ? askBox + payForm(b) : `<button class="btn main big" data-do="settle">Finish</button>`}</section>`;
   };
   const billPage = b => {
-    const v = ofVisit(b), p = byName(b.patient), ls = lines(b), s = sums(b), ask = asked(b), o = ask ? { pct: ask.pct, state: 'asked', why: ask.why } : b.off, k = v && !v.pack && !newPack(b) && !b.done && packFor(v.patient, sidOf(v), 0), mayFirst = v && !v.pack && !b.done && b.items.find(x => x.kind === 'pack' && plan(x.ref).sid === sidOf(v));
+    const v = ofVisit(b), p = byName(b.patient), ls = lines(b), s = sums(b), ask = asked(b), o = ask ? { ...ask, state: 'asked' } : b.off, k = v && !v.pack && !newPack(b) && !b.done && packFor(v.patient, sidOf(v), 0), mayFirst = v && !v.pack && !b.done && b.items.find(x => x.kind === 'pack' && plan(x.ref).sid === sidOf(v));
     const item = l => `<li><span class="mark">${icon(l.icon)}</span><span class="what"><strong>${esc(l.name)}</strong><small>${esc(l.sub)}</small></span>${l.i !== undefined && !b.done ? `<span class="step">${l.kind === 'product' ? `<button class="icon" id="less-${l.i}" data-qty="${l.i} -1" aria-label="${l.qty > 1 ? 'One less' : 'Remove'} ${esc(l.name)}">${icon(l.qty > 1 ? 'minus' : 'trash-2')}</button><b>${l.qty}</b><button class="icon" id="more-${l.i}" data-qty="${l.i} 1" aria-label="One more ${esc(l.name)}">${icon('plus')}</button>` : `<button class="icon" data-qty="${l.i} -1" aria-label="Remove ${esc(l.name)}">${icon('trash-2')}</button>`}</span>` : l.qty > 1 ? `<span class="tag">× ${l.qty}</span>` : ''}<span class="amt">${l.free ? '<span class="tag ok">Package</span>' : money(l.price)}</span></li>`;
     return `<div class="crumb"><a class="btn plain" href="#${backTo()}">${icon('arrow-left')}${placeName(backTo())}</a>${!b.visit && !b.done && !s.paid && ls.length ? `<button class="btn plain" data-do="discard">${icon('trash-2')}Discard sale</button>` : ''}</div>
       ${b.patient ? `<div class="bar who">${face(b.patient, 'big')}<div class="head"><h1 tabindex="-1" id="h1">${esc(b.patient)}</h1>${meta([p && ['phone', p.phone], v && !b.done && ['calendar-days', `${dayOf(v.id) ? DATES[dayOf(v.id)].full : 'Today'}, ${clock(v.t)}`], b.done && ['clock', `Paid ${clock(b.done)}`], b.invoice && ['receipt-text', `Invoice ${esc(b.invoice)}`]])}</div><div class="does">${v ? `<button class="btn" id="appt" data-visit="${v.id}">Appointment</button>` : ''}${p ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}</div></div>`
       : `<div class="bar"><div class="head"><h1 tabindex="-1" id="h1">${b.done ? 'Sale' : 'New sale'}</h1></div></div>${b.done ? '' : `<div class="payer"><label for="payer">Patient <span>(needed for packages)</span></label><div class="search">${icon('search')}<input type="text" id="payer" value="${esc(b.find || '')}" placeholder="Name or mobile number"></div><div id="payer-found">${payerFound(b)}</div></div>`}`}
       <div class="grid duo"><section class="card bill"><h2>Bill</h2><ul class="items">${ls.map(item).join('') || '<li class="none">Nothing on the bill yet.</li>'}
-      ${o ? `<li class="off ${o.state}"><span class="mark">${icon('tag')}</span><span class="what"><strong>${o.pct}% discount</strong><small>${esc(o.why)}</small></span>${o.state === 'asked' ? `<span class="tag warn">${owner() ? 'Needs your OK' : 'Asked the owner'}</span>` : o.state === 'no' ? '<span class="tag bad">Declined</span>' : ''}${o.state === 'asked' || b.done || s.paid ? '' : `<button class="icon" data-do="nodiscount" aria-label="Remove discount">${icon('x')}</button>`}<span class="amt">${o.state === 'ok' ? money(-s.cutBy) : ''}</span></li>` : ''}</ul>
+      ${o ? `<li class="off ${o.state}"><span class="mark">${icon('tag')}</span><span class="what"><strong>${offAmt(o, s.sub)} discount</strong><small>${esc(o.why)}</small></span>${o.state === 'asked' ? `<span class="tag warn">${owner() ? 'Needs your OK' : 'Asked the owner'}</span>` : o.state === 'no' ? '<span class="tag bad">Declined</span>' : ''}${o.state === 'asked' || b.done || s.paid ? '' : `<button class="icon" data-do="nodiscount" aria-label="Remove discount">${icon('x')}</button>`}<span class="amt">${o.state === 'ok' ? money(-s.cutBy) : ''}</span></li>` : ''}</ul>
       ${k ? `<div class="offer">${dots(punches(p, k).used.length, k.total)}<span><b>${esc(k.title)}</b><small>${punches(p, k).open} left</small></span><button class="btn" data-usepack="${k.id}">Use one session</button></div>` : v?.pack && !b.done ? '<button class="btn plain" data-usepack="">Pay for this visit instead</button>' : ''}
       ${mayFirst ? `<label class="tick inset"><input type="checkbox" id="first"${b.first === false ? '' : ' checked'}><span>Use the first session for today’s ${esc(kind(v).toLowerCase())}</span></label>` : ''}
       ${b.done ? '' : `<div class="adders"><button class="btn" id="add-product" data-add="product">${icon('shopping-bag')}Add product</button><button class="btn" id="add-pack" data-add="pack">${icon('package')}Sell package</button>${ls.length && !o && s.sub && !s.paid ? `<button class="btn" id="add-off" data-do="discount">${icon('tag')}Discount</button>` : ''}</div>`}</section>${tillCard(b)}</div>${practice()}`;
@@ -988,20 +990,43 @@
 
   /* ---------- Discounts ---------- */
   let off = null;
-  const offView = () => { const { sub } = sums(cur()), big = off.pct > FREE_PCT && !owner(); $('off-new').innerHTML = `<span>New total</span><b>${money(r2(sub - sub * off.pct / 100))}</b>`; $('off-ask').hidden = !big; $('off-go').textContent = big ? 'Ask the owner' : `Give ${off.pct}% discount`; };
-  const openOff = () => {
-    off = { pct: 5 };
-    $('panel').innerHTML = `<form class="panel" id="off" novalidate>${panelHead('Give a discount')}<div class="pbody"><fieldset class="field"><legend>How much</legend><div class="picks four ${owner() ? '' : 'tall'}">${[5, 10, 15, 20].map(n => `<label><input type="radio" name="pct" value="${n}"${n === 5 ? ' checked' : ''}><span>${n}%${owner() ? '' : `<small>${n > FREE_PCT ? 'Owner’s OK' : 'You can'}</small>`}</span></label>`).join('')}</div></fieldset>
-      <div class="change field" id="off-new" aria-live="polite"></div><p class="hintline field" id="off-ask" hidden>${icon('tag')}The owner gets this on their Today page. You can take the lower price meanwhile.</p>
-      <label for="off-why">Reason</label><textarea id="off-why" aria-describedby="off-err"></textarea><p class="err" id="off-err" role="alert"></p></div><div class="pfoot"><button class="btn main big" id="off-go"></button></div></form>`;
-    offView(); show(true);
+  // Type a percentage or pesos, or tap a common one. What decides is the money taken off, so both ways have the same limit.
+  const offTyped = () => { const { sub } = sums(cur()), n = off.n, pct = off.way === 'pct' ? n : n / sub * 100, over = pct > 100; return { sub, n, over, pct, less: over ? 0 : r2(sub * pct / 100), free: r2(sub * FREE_PCT / 100) }; };
+  const offQuick = () => off.way === 'pct' ? [5, 10, 15, 20] : [100, 200, 500, 1000].filter(n => n < sums(cur()).sub);
+  const offView = () => {
+    const { sub, n, over, pct, less, free } = offTyped(), big = !owner() && less > free, x = { price: sub, pct, pesos: off.way === 'pct' ? 0 : n };
+    $('off-new').innerHTML = less ? `<span>New total<small>${off.way === 'pct' ? peso(less) : `${pct < 1 ? 'Under 1' : Math.round(pct)}%`} off</small></span><b>${money(r2(sub - less))}</b>` : '';
+    $('off-n-err').textContent = over ? off.way === 'pct' ? '100% is the most.' : `The bill is only ${peso(sub)}.` : ''; if (over) $('off-n').setAttribute('aria-invalid', 'true'); else $('off-n').removeAttribute('aria-invalid');
+    $('off-new').classList.toggle('off', big);
+    if (!owner()) { $('off-ask').classList.toggle('toowner', big); $('off-ask').innerHTML = `${icon(big ? 'tag' : 'check')}<span>${big ? 'The owner has to agree. You can take the lower price meanwhile.' : `You can give up to ${FREE_PCT}% yourself, ${peso(free)} on this bill.`}</span>`; }
+    $('off-go').textContent = big ? 'Ask the owner' : less ? `Give ${offAmt(x)} off` : 'Give discount';
+    document.querySelectorAll('#off [data-off]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.off === n)); return { x, big, less, over };
   };
+  const offWay = () => { const p = off.way === 'pct'; document.querySelectorAll('#off [data-offin]').forEach(b => b.setAttribute('aria-pressed', b.dataset.offin === off.way)); $('off-unit').textContent = p ? '%' : '₱'; $('off-box').classList.toggle('after', p); $('off-quick').innerHTML = offQuick().map(n => `<button type="button" class="btn" data-off="${n}" aria-pressed="false">${p ? `${n}%` : `₱${plain(n)}`}</button>`).join(''); offView(); };
+  const openOff = () => {
+    off = { way: 'pct', n: 0 };
+    $('panel').innerHTML = `<form class="panel" id="off" novalidate autocomplete="off">${panelHead('Give a discount')}<div class="pbody"><div class="field" id="off-much"><div class="howmuch"><label for="off-n">How much</label><div class="seg" role="group" aria-label="Type it as"><button type="button" data-offin="pct">Percent</button><button type="button" data-offin="pesos">Pesos</button></div></div>
+      <div class="pesos" id="off-box"><span aria-hidden="true" id="off-unit"></span><input type="text" inputmode="decimal" id="off-n" aria-describedby="off-n-err"></div><p class="err" id="off-n-err" role="alert"></p><div class="mini quick" id="off-quick"></div></div>
+      <div class="change field" id="off-new" aria-live="polite"></div>${owner() ? '' : '<p class="hintline field" id="off-ask" aria-live="polite"></p>'}
+      <label for="off-why">Reason</label><textarea id="off-why" aria-describedby="off-err"></textarea><p class="err" id="off-err" role="alert"></p></div><div class="pfoot"><button class="btn main big" id="off-go"></button></div></form>`;
+    offWay(); show(true);
+  };
+  document.addEventListener('input', e => {
+    if (e.target.id !== 'off-n') return; const s = e.target.value, to = s.includes('%') ? 'pct' : /₱|php/i.test(s) ? 'pesos' : off.way; // "15%" or "₱200" typed in full also works
+    off.n = amount(s); if (to !== off.way) { off.way = to; e.target.value = s.replace(/[^\d.,]/g, ''); offWay(); } else offView();
+  });
+  document.addEventListener('click', e => {
+    const q = e.target.closest?.('[data-off]'), w = e.target.closest?.('[data-offin]');
+    if (q) { off.n = +q.dataset.off; $('off-n').value = plain(off.n); offView(); }
+    if (w && w.dataset.offin !== off.way) { off.way = w.dataset.offin; offWay(); $('off-n').focus(); }
+  });
   const saveOff = () => {
-    const b = cur(), v = ofVisit(b), why = $('off-why').value.trim(), { sub } = sums(b);
+    const b = cur(), why = $('off-why').value.trim(), { x, big, less, over } = offView();
+    if (!less || over) { if (!over) $('off-n-err').textContent = 'Type how much, or tap one below.'; $('off-n').setAttribute('aria-invalid', 'true'); return $('off-n').focus(); }
     if (!why) { $('off-err').textContent = 'Write a short reason. It is saved with the bill.'; $('off-why').setAttribute('aria-invalid', 'true'); return $('off-why').focus(); }
     before = JSON.stringify(state); pay.got = null;
-    if (off.pct <= FREE_PCT || owner()) { b.off = { pct: off.pct, base: sub, why, state: 'ok' }; return after1(`${off.pct}% discount added.`); }
-    D().tasks.unshift({ id: 'x' + (state.n = (state.n || 0) + 1), kind: 'discount', bill: b.id, visit: b.visit, patient: whoPays(b), service: what(b), price: sub, pct: off.pct, why, by: by(), t: NOW, waiting: true });
+    if (!big) { b.off = { pct: x.pct, pesos: x.pesos, base: x.price, why, state: 'ok' }; return after1(`${offAmt(x)} discount added.`); }
+    D().tasks.unshift({ id: 'x' + (state.n = (state.n || 0) + 1), kind: 'discount', bill: b.id, visit: b.visit, patient: whoPays(b), service: what(b), ...x, why, by: by(), t: NOW, waiting: true });
     after1('Sent to the owner. It is now on their Today page.');
   };
 
@@ -1017,9 +1042,9 @@
     });
     b.given = true;
     if (v) {
-      if (b.off?.state === 'ok' && !v.pack) { v.full = v.full || v.price; v.price = r2(v.full * (1 - b.off.pct / 100)); }
+      if (b.off?.state === 'ok' && !v.pack) { v.full = v.full || v.price; v.price = r2(v.full - v.full * b.off.pct / 100); }
       if (v.status === 'unbilled') v.status = 'done';
-      v.pay = v.pack ? 'Used one package session' : `Paid ${byWay(s)}`;
+      v.pay = v.pack ? 'Used one package session' : s.pays.length ? `Paid ${byWay(s)}` : 'No charge';
       D().tasks = D().tasks.filter(t => !(t.kind === 'unbilled' && t.visit === b.visit));
     }
     Object.values(D().bills).forEach(x => { x.just = false; });
@@ -1087,7 +1112,6 @@
   document.addEventListener('change', e => {
     const { id, name, value, checked: on } = e.target;
     if (name === 'how') { pay = { ...pay, how: value, err: '', got: value === 'Cash' ? pay.got : amount(pay.got ?? 0) > want(cur()) ? null : pay.got }; draw(id); }
-    if (name === 'pct') { off.pct = +value; offView(); }
     if (id === 'pay-seen') { pay.seen = on; $('pay-ask').hidden = on; }
     if (id === 'first') { cur().first = on; pay.got = null; draw('first'); }
   });
