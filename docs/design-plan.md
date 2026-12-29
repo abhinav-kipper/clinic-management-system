@@ -105,6 +105,9 @@ Nobody marks a visit as paid. Someone records the money received, and the visit 
 - A package visit uses one session and charges nothing.
 - The bill has three steps: check the bill, take the payment, write the invoice number.
 - A patient can pay before the treatment, or leave a deposit.
+- If they cancel or do not come, their money never disappears. It waits in Checkout under "To sort out" until it is given back or used for the next visit.
+- A second tap never takes a second payment, and an amount that is not a clear number is refused instead of guessed.
+- After the day is closed nothing in it can change. Questions about money wait until the next day.
 - A discount can be any percentage or any amount in pesos. What counts is the money taken off, so typing pesos cannot get around the limit.
 - An offer is a final price. It can never get another discount, and a discount on a mixed bill counts only for the rest.
 - A small discount needs only a reason. A bigger one is sent to the owner, and nobody waits: the patient pays the lower price now, and if the owner says no, only the difference is left to pay.
@@ -113,7 +116,7 @@ Nobody marks a visit as paid. Someone records the money received, and the visit 
 
 - **WhatsApp needs a yes.** When a patient gives a number, the front desk asks two separate questions: reminders, and offers. Only people who said yes to reminders can be sent one. Everybody else is called or asked first. The patient can change their mind at any time.
 - The practice version sends nothing. The real one needs a WhatsApp Business number, message texts approved by WhatsApp, and a small cost per message.
-- **From the owner.** The owner can ask the front desk to call somebody, and the front desk also hears when the owner books, moves or cancels. It stays on the Appointments page until it is done, and the owner sees the answer.
+- **From the owner.** The owner can ask the front desk to call somebody, and the front desk also hears when the owner books, moves or cancels. It stays on the Appointments page until it is done, and the owner sees the answer. When the owner says no to a discount or a refund, the reason goes to the front desk too, because they have to explain it.
 
 ## How things connect
 
@@ -145,7 +148,7 @@ Taps, menus and moving through the guide are silent. Only a result is heard: som
 - It works on a phone, a tablet and a computer, with long names and large amounts.
 - Every visible button does something.
 - It can be used with a keyboard, and the text is easy to read.
-- `checks/run.sh` passes.
+- `checks/run.sh` passes. It repeats every fault that testers found (`testers.js`), and taps hundreds of random buttons in every role (`monkey.js`) while it compares the day's money on three pages.
 
 ## The menu
 About 85 treatments in 16 groups, 29 packages of 5 or 10 sessions, and the year-end offers. They live in one list, `MENU` in `prototype/data.js`, so a price is changed in one place.
@@ -163,6 +166,8 @@ Patients book from one link. The clinic puts that link on its Google Maps profil
 - **The patient** chooses a group, a treatment, a day and a time, then types a name and a mobile number. No account, no password, no payment.
 - **Only times that really work are shown.** The right person, room and machine must all be free, at least two hours from now and up to four weeks ahead.
 - **The time is kept straight away, but it waits for a yes.** It arrives at the front desk as "Booked online" and "Not confirmed". One button confirms it and copies a message for the patient.
+- **Two people with the same name are never mixed up.** If the name is known but the number is new, the front desk is asked if it is the same person.
+- **One number can wait for three answers at most,** so nobody can fill the calendar.
 - **The patient never learns anything about other patients,** or whether their own number is already on file. Only the front desk sees that.
 - **The owner decides** which treatments can be booked online, whether prices show, and can close online booking with one switch.
 
