@@ -67,6 +67,24 @@ Say who does it, what to tap, and what happens next. Keep it to two short senten
 | My day | A nurse or aesthetician sees their own patients: who is here, who is next, which room |
 | Reports | Look back over a day, week, month or chosen dates. The one dark page, so it feels like a different room |
 
+## Booking and moving
+
+- There is one way to book, for a call, a message or somebody at the door. After the time, the front desk taps how the patient booked: Referral, Facebook, Instagram, Google Maps or Walk-in. A new patient needs one, a returning patient may skip it.
+- A walk-in who starts within half an hour is checked in straight away.
+- **15 minutes stay free between two patients of the same person.** Treatments of one patient follow each other without a gap.
+- **An appointment can be dragged** to another time, person or day. On a phone, hold it for a moment first. It snaps to 15 minutes, turns red with the reason when it does not fit, and can be undone. The Move button does the same for a keyboard or the list.
+
+## Several treatments in one visit
+
+- One booking, one check-in, one bill. Each treatment keeps its own person, room, start and end.
+- Moving one treatment moves the ones that belong to it. One of them can be cancelled or added later.
+- When one treatment ends, the next person sees that the patient is ready. The bill is ready to pay after the last one.
+
+## Start and end
+
+- The person who treats taps Start treatment and End treatment, and a clock runs in between. The front desk can tap for them if they forget.
+- Reports compare the planned time with the usual time, which is the middle one of all visits, so one forgotten tap does not spoil it.
+
 ## How a visit gets paid
 
 Nobody marks a visit as paid. Someone records the money received, and the visit becomes paid once the full amount is in.
@@ -79,6 +97,8 @@ Nobody marks a visit as paid. Someone records the money received, and the visit 
 | GCash or transfer checked | Owner | It counts as money received |
 | Day closed | Front desk counts, owner closes | The day is locked. Corrections are new entries |
 
+- A GCash, card or bank payment can carry a photo: chosen, taken or pasted, now or later. For GCash and bank transfers, a photo or the last 4 digits is enough.
+- A photo is not proof. The owner still looks for the money in the clinic's own account. The same photo cannot be used for two payments.
 - A package visit uses one session and charges nothing.
 - A patient can pay before the treatment, or leave a deposit.
 - A discount can be any percentage or any amount in pesos. What counts is the money taken off, so typing pesos cannot get around the limit.
@@ -92,6 +112,7 @@ If the app names a person, a visit or an amount, it can be opened, and it opens 
 
 - An unfinished month is compared with the same days of the month before, so it is fair.
 - Every total is added up from the same list of payments, so they always agree. Money not checked yet is shown apart.
+- "How they booked" counts a booking once, even with several treatments, and shows the money it brought.
 - Every chart can be shown as a table.
 
 ## The guide

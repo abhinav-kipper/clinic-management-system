@@ -2,6 +2,8 @@
 // Times are minutes after midnight. The practice clock is stopped at 1:20 PM.
 let NOW = 13 * 60 + 20; const NOON = NOW, OPEN = 10 * 60, CLOSE = 22 * 60;
 const at = (h, m = 0) => h * 60 + m;
+const GAP = 15; // minutes between two different patients of the same person. Treatments of one patient may follow each other directly.
+const SOURCES = ['Referral', 'Facebook', 'Instagram', 'Google Maps', 'Walk-in']; // how somebody booked, for the marketing report
 
 const STAFF = [
   { id: 'joy', short: 'Joy', name: 'Joy, aesthetician', role: 'Aesthetician' },
@@ -16,23 +18,26 @@ const NORMAL = () => ({
   visits: [
     book('v1', at(10), 'joy', 'Bea Santiago', 'basic', 'done', 'Paid in cash'),
     book('v2', at(10, 30), 'reyes', 'Marco Villanueva', 'visit', 'done', 'Paid by GCash'),
-    book('v3', at(11), 'lea', 'Trisha Mae Dela Cruz-Evangelista', 'd-underarm', 'unbilled', 'Not paid yet'),
+    book('v3', at(11), 'lea', 'Trisha Mae Dela Cruz-Evangelista', 'd-underarm', 'unbilled', 'Not paid yet', { began: at(11, 4), took: 41 }),
     book('v4', at(11, 30), 'reyes', 'Kim Navarro', 'visit', 'noshow', 'Nothing to pay'),
     book('v5', at(12), 'joy', 'Nina Robles', 'diamond', 'done', 'Used one package session', { pack: 'p14k0' }),
-    book('v6', at(12, 45), 'carla', 'Andrea Lim', 'b-skin', 'now', 'To pay after the treatment'),
+    book('v6', at(12, 45), 'carla', 'Andrea Lim', 'b-skin', 'now', 'To pay after the treatment', { began: at(12, 45) }),
     book('v7', at(13, 30), 'joy', 'Paolo Garcia', 'diamond', 'here', 'Waiting for the discount decision'),
     book('v8', at(14), 'lea', 'Camille Ocampo', 'd-legs', 'booked', 'Deposit of ₱1,000.00 not checked yet'),
     book('v9', at(15), 'reyes', 'Jun Mercado', 'visit', 'booked', 'To pay on the day'),
     book('v10', at(16, 30), 'joy', 'Rica Aquino', 'diamond', 'unsure', 'To pay on the day'),
     book('v11', at(18), 'lea', 'Liza Fernandez', 'carbon', 'booked', 'To pay on the day'),
     book('v12', at(19, 30), 'joy', 'Grace Tolentino', 'collagen', 'booked', 'To pay on the day'),
+    // Two treatments in one visit: they share the group, which is the id of the first one
+    book('v13', at(16), 'reyes', 'Nora Quizon', 'x-jaw', 'booked', 'To pay on the day', { group: 'v13' }),
+    book('v14', at(16, 45), 'lea', 'Nora Quizon', 'd-underarm', 'booked', 'To pay on the day', { group: 'v13' }),
   ],
   payments: [
     { how: 'Cash', amount: 1399, bill: 'v1' },
     { how: 'GCash', amount: 500, bill: 'v2', ref: '7730' },
     { how: 'Card', amount: 4999, bill: 's1' },
     { how: 'Card', amount: 850, bill: 's2' },
-    { id: 'p1', how: 'GCash', amount: 1000, bill: 'v8', ref: '4821', unchecked: true, t: at(12, 40) },
+    { id: 'p1', how: 'GCash', amount: 1000, bill: 'v8', ref: '4821', unchecked: true, photo: 'sample', t: at(12, 40) },
   ],
   bills: {
     v1: { id: 'v1', visit: 'v1', patient: 'Bea Santiago', items: [], done: at(11, 5), invoice: '1041' },
@@ -61,11 +66,11 @@ const QUIET = () => {
 const BUSY = () => {
   const d = NORMAL();
   d.visits.push(
-    book('b1', at(10), 'lea', 'Maria Concepcion Bautista-Villafuerte', 'carbon', 'unbilled', 'Not paid yet'),
+    book('b1', at(10), 'lea', 'Maria Concepcion Bautista-Villafuerte', 'carbon', 'unbilled', 'Not paid yet', { began: at(10), took: 45 }),
     book('b2', at(10, 15), 'carla', 'Dina Salazar', 'b-eye', 'done', 'Paid by card'),
     book('b3', at(14, 45), 'joy', 'Ella Pascual', 'acne', 'booked', 'To pay on the day'),
     book('b4', at(15), 'carla', 'Tess Manalo', 'exilift', 'booked', 'To pay on the day'),
-    book('b5', at(15), 'lea', 'Mika Soriano', 'd-arms', 'booked', 'To pay on the day'),
+    book('b5', at(15, 15), 'lea', 'Mika Soriano', 'd-arms', 'booked', 'To pay on the day'),
     book('b6', at(20), 'lea', 'Hazel Domingo', 'pico', 'booked', 'To pay on the day'),
   );
   d.payments.push({ how: 'Card', amount: 14999, bill: 'b2' }, { how: 'Bank transfer', amount: 10000, bill: 's3', ref: '6604' }, { id: 'p2', how: 'GCash', amount: 1999, bill: 'b6', ref: '0937', unchecked: true, t: at(11, 20) });
@@ -82,8 +87,9 @@ const BUSY = () => {
 // 10:05 PM: everyone has gone home, one patient still has to pay, one GCash payment is not checked, one sale has no invoice number
 const EVENING = () => {
   const d = NORMAL(), v = id => d.visits.find(x => x.id === id);
+  d.visits = d.visits.filter(x => !x.group);
   d.visits.forEach(x => { if (x.status !== 'noshow') x.status = 'done'; });
-  Object.assign(v('v7'), { full: 1699, price: 1499 }); v('v12').status = 'unbilled'; v('v12').pay = 'Not paid yet';
+  Object.assign(v('v7'), { full: 1699, price: 1499 }); v('v12').status = 'unbilled'; Object.assign(v('v12'), { pay: 'Not paid yet', began: at(19, 35), took: 55 }); delete v('v6').began;
   const paid = (id, done, invoice, ...pays) => { d.bills[id] = { id, visit: id, patient: v(id).patient, items: [], done, invoice }; pays.forEach(([how, amount, ref, more]) => d.payments.push({ how, amount, bill: id, t: done, ...(ref ? { ref } : {}), ...more })); };
   d.payments = d.payments.filter(p => p.bill !== 'v8');
   paid('v3', at(13, 25), '1044', ['Cash', 500], ['GCash', 699, '3318']);
@@ -190,27 +196,28 @@ const PEOPLE = () => {
     'Hazel Domingo': { alert: true, clinical: { allergies: 'None known', conditions: 'Cold sores in the past', medicines: 'Asked to bring a list', skin: 'Type III', notes: [['2026-11-15', 'Dr. Reyes', 'Ask about cold sores before every peel.']] } },
     'Kim Navarro': { unsigned: true }, 'Jun Mercado': { unsigned: true },
   };
-  return `Andrea Lim|1988-04-12|2025-09|Friend|2026-06-20 b-skin carla;2025-12-18 b-skin carla
+  return `Andrea Lim|1988-04-12|2025-09|Referral|2026-06-20 b-skin carla;2025-12-18 b-skin carla
 Bea Santiago|1995-08-03|2026-02|Instagram|2026-11-28 basic joy;2026-10-27 basic joy;2026-02-14 basic lea
 Camille Ocampo|1992-01-25|2026-09|Facebook|2026-11-24 d-legs lea;2026-10-13 d-legs lea;2026-09-02 visit reyes
-Dina Salazar|1984-11-30|2025-06|Friend|2026-12-02 b-eye carla;2026-08-29 b-eye carla
-Ella Pascual|1999-05-17|2026-07|TikTok|2026-12-01 acne joy;2026-10-30 acne joy
-Grace Tolentino|1979-03-08|2025-04|Friend|2026-11-28 collagen joy;2026-10-24 collagen joy;2026-09-19 collagen lea
+Dina Salazar|1984-11-30|2025-06|Referral|2026-12-02 b-eye carla;2026-08-29 b-eye carla
+Ella Pascual|1999-05-17|2026-07|Google Maps|2026-12-01 acne joy;2026-10-30 acne joy
+Grace Tolentino|1979-03-08|2025-04|Referral|2026-11-28 collagen joy;2026-10-24 collagen joy;2026-09-19 collagen lea
 Hazel Domingo|1990-07-21|2026-04|Facebook|2026-11-15 pico lea;2026-09-06 pico lea
-Jun Mercado|1986-10-02|2026-12|Walked in|
+Jun Mercado|1986-10-02|2026-12|Walk-in|
 Kim Navarro|2000-02-19|2026-12|Instagram|
-Liza Fernandez|1983-06-11|2025-11|Friend|2026-12-09 basic joy;2026-09-22 carbon lea pk;2026-07-18 carbon lea pk
-Marco Villanueva|1997-12-05|2026-12|TikTok|
-Maria Concepcion Bautista-Villafuerte|1971-09-14|2025-03|Friend|2026-11-18 carbon lea;2026-08-15 carbon lea
+Liza Fernandez|1983-06-11|2025-11|Referral|2026-12-09 basic joy;2026-09-22 carbon lea pk;2026-07-18 carbon lea pk
+Marco Villanueva|1997-12-05|2026-12|Google Maps|
+Maria Concepcion Bautista-Villafuerte|1971-09-14|2025-03|Referral|2026-11-18 carbon lea;2026-08-15 carbon lea
 Mariel Santos|1994-04-27|2026-07|Facebook|2026-12-05 carbon lea pk;2026-10-31 carbon joy pk;2026-07-10 carbon joy pk
 Mika Soriano|1998-01-09|2026-08|Instagram|2026-11-20 d-underarm lea pk;2026-10-02 d-underarm lea pk;2026-08-20 d-underarm lea pk
-Nina Robles|1991-10-16|2026-10|Friend|2026-11-20 gold joy;2026-10-18 gold joy
-Paolo Garcia|1989-02-28|2025-08|Walked in|2026-12-01 diamond joy;2026-10-20 diamond joy;2026-08-11 diamond lea;2026-05-23 diamond joy;2026-03-07 diamond joy;2025-08-30 diamond joy
+Nina Robles|1991-10-16|2026-10|Referral|2026-11-20 gold joy;2026-10-18 gold joy
+Paolo Garcia|1989-02-28|2025-08|Walk-in|2026-12-01 diamond joy;2026-10-20 diamond joy;2026-08-11 diamond lea;2026-05-23 diamond joy;2026-03-07 diamond joy;2025-08-30 diamond joy
 Rica Aquino|1996-06-24|2026-05|Facebook|2026-11-30 basic joy;2026-05-16 basic joy
-Tess Manalo|1981-12-19|2026-10|Friend|2026-12-03 exilift carla pk;2026-11-19 exilift carla pk;2026-11-05 exilift carla pk;2026-10-15 exilift carla pk;2026-10-01 exilift carla pk
+Tess Manalo|1981-12-19|2026-10|Referral|2026-12-03 exilift carla pk;2026-11-19 exilift carla pk;2026-11-05 exilift carla pk;2026-10-15 exilift carla pk;2026-10-01 exilift carla pk
 Trisha Mae Dela Cruz-Evangelista|1993-03-31|2026-06|Instagram|2026-10-14 d-underarm lea;2026-06-09 d-underarm lea
-Benjie Uy|1987-07-07|2026-09|Friend|2026-11-10 d-legs carla pk;2026-09-10 d-legs lea pk
-Cora Yap|1976-11-22|2025-10|Friend|2026-11-02 hydra lea;2026-09-28 hydra lea`.split('\n').map((row, i) => {
+Benjie Uy|1987-07-07|2026-09|Referral|2026-11-10 d-legs carla pk;2026-09-10 d-legs lea pk
+Cora Yap|1976-11-22|2025-10|Referral|2026-11-02 hydra lea;2026-09-28 hydra lea
+Nora Quizon|1985-09-26|2026-12|Google Maps|2026-12-08 visit reyes`.split('\n').map((row, i) => {
     const [name, born, since, source, past] = row.split('|'), { packs = [], ...x } = extra[name] || {};
     return {
       id: 'p' + i, name, born, since, source, phone: `0917 000 ${String(101 + i * 7).padStart(4, '0')}`, signed: !x.unsigned, due: x.due, alert: x.alert,
@@ -225,7 +232,7 @@ const WEEK = people => {
   let n = 0;
   const make = (t, who, patient, sid, status = 'booked', pack = '') => book('w' + ++n, t, who, patient, sid, status, pack ? 'Uses one package session' : 'To pay on the day', { pack });
   const first = ['Ana', 'Bianca', 'Carlo', 'Dani', 'Erika', 'Faye', 'Gino', 'Hanna', 'Ivy', 'Jessa', 'Karl', 'Lara'], last = ['Abad', 'Belmonte', 'Cortez', 'Diaz'];
-  const full = STAFF.flatMap((s, i) => first.map((f, h) => make(at(10 + h), s.id, `${f} ${last[(i + h) % 4]}`, ['basic', 'carbon', 'b-skin', 'visit'][i])));
+  const full = STAFF.flatMap((s, i) => first.map((f, h) => make(at(10 + h), s.id, `${f} ${last[(i + h) % 4]}`, ['carbon', 'd-arms', 'exilift', 'visit'][i]))); // 45 minutes and a 15 minute break: every hour is taken
   const near = [null,
     [make(at(10), 'joy', 'Mariel Santos', 'carbon', 'booked', 'p12k0'), make(at(10, 30), 'lea', 'Mika Soriano', 'd-underarm', 'unsure', 'p13k0'), make(at(13), 'carla', 'Tess Manalo', 'exilift'), make(at(14), 'joy', 'Ella Pascual', 'acne', 'unsure'), make(at(15), 'reyes', 'Kim Navarro', 'visit'), make(at(17), 'lea', 'Hazel Domingo', 'pico')],
     full, [], [],
@@ -243,10 +250,10 @@ const WEEK = people => {
       let t = OPEN + Math.floor(dice(i * 7 + x) * 5) * 15;
       const add = (name, sid, pack, z) => {
         const past = i < 0, gone = past && !pack && z !== undefined && dice(z + 3) < .07;
-        const v = make(t, s.id, name, sid, past ? gone ? 'noshow' : 'done' : 'booked', pack); t += Math.ceil(v.len / 15) * 15 + Math.floor(dice(i * 5 + x + t) * 9) * 15;
+        const v = make(t, s.id, name, sid, past ? gone ? 'noshow' : 'done' : 'booked', pack); t += Math.max(Math.ceil((v.len + GAP) / 15) * 15, Math.ceil(v.len / 15) * 15 + Math.floor(dice(i * 5 + x + t) * 9) * 15);
         if (z !== undefined) v.phone = `0917 000 ${1000 + Math.floor(dice(z + 9) * 8999)}`;
         if (past && !gone) v.how = pack ? 'Package' : ['Cash', 'GCash', 'Card'][Math.floor(dice(t + i) * 3)];
-        if (v.t + v.len <= CLOSE) l.push(v);
+        if (v.t + v.len <= CLOSE && !(v.short === 'Laser' && l.some(b => b.short === 'Laser' && v.t < b.t + b.len && b.t < v.t + v.len))) l.push(v); // there is one laser
       };
       people.forEach(p => p.past.filter(y => y.who === s.id && y.date === DATES[i].iso).forEach(y => add(p.name, y.sid, y.pack)));
       const many = i < -30 ? (1 + dice(i * 3 + x) * 3) * (1 + i / 520) + (DATES[i].dow % 6 ? 0 : .8) : i < 0 ? 1 + dice(i * 3 + x) * 3.4 : Math.max(dice(i * 3 + x) * 1.45, 2.6 - i / 14 + dice(i * 3 + x) * 1.6 - 1);
@@ -275,3 +282,14 @@ const SHOP = (days, people) => {
   people.forEach(p => p.packs.filter(k => k.price).forEach(k => { const i = SPAN.find(i => DATES[i].iso === k.bought); if (i < 0) (out[i] ||= []).push({ id: k.id, t: OPEN + 45, patient: p.name, kind: 'pack', name: k.title, price: k.price, how: 'Card' }); }));
   return out;
 };
+
+// Fills in what the sample visits do not say themselves: how the patient booked, and how long the treatment really took.
+// The same name or visit always gets the same answer, so the reports do not change by themselves.
+const dice1 = text => { let h = 7; for (const c of text) h = (h * 31 + c.charCodeAt(0)) % 9973; const x = Math.sin(h * 12.9898) * 43758.5453; return x - Math.floor(x); };
+const fillIn = (v, people) => {
+  const r = dice1(v.id + v.patient);
+  v.from ||= people.find(p => p.name === v.patient)?.source || SOURCES[[.22, .5, .74, .9, 1].findIndex(x => dice1(v.patient) < x)];
+  if (['done', 'unbilled'].includes(v.status) && !v.took) { v.began = v.t + Math.floor(r * 6); v.took = Math.round(v.len * (.84 + dice1(v.patient + v.id) * .36)); }
+};
+// A made-up transfer slip, so there is a photo to look at
+const SLIP = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="360" height="560" font-family="Arial,sans-serif" fill="#3B332B"><rect width="360" height="560" fill="#F1ECE5"/><rect x="24" y="24" width="312" height="512" rx="22" fill="#fff"/><circle cx="180" cy="98" r="32" fill="#3E7352"/><path d="M166 98l10 11 19-22" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><g text-anchor="middle"><text x="180" y="166" font-size="17" fill="#6B6259">Money sent</text><text x="180" y="212" font-size="38" font-weight="700">₱1,000.00</text></g><path d="M48 244h264M48 456h264" stroke="#E4DDD4" stroke-width="2"/><g font-size="16" fill="#6B6259"><text x="48" y="284">To</text><text x="48" y="328">From</text><text x="48" y="372">Date</text><text x="48" y="416">Reference</text></g><g font-size="16" font-weight="700" text-anchor="end"><text x="312" y="284">Max Beaut Alabang</text><text x="312" y="328">Camille O.</text><text x="312" y="372">29 Dec 2026, 12:38 PM</text><text x="312" y="416">9000 152 4821</text></g><text x="180" y="494" font-size="16" text-anchor="middle" fill="#8A5A24">Practice slip, not a real payment</text></svg>`);
