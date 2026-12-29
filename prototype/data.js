@@ -51,6 +51,8 @@ const NORMAL = () => ({
     { id: 't3', kind: 'unbilled', patient: 'Trisha Mae Dela Cruz-Evangelista', visit: 'v3', service: 'Underarm Ice Diode', price: 1199, staff: 'Lea', t: at(11, 45) },
     { id: 't4', kind: 'stock', item: 'Numbing cream', left: 2, low: 5, unit: 'tubes', t: at(10, 5) },
   ],
+  // What the owner asked the front desk to do. rang: the front desk has already heard it
+  calls: [{ id: 'c1', kind: 'call', patient: 'Cora Yap', phone: '0917 000 0241', note: 'Cora messaged me on Facebook. Asks if the HydraFacial can be on Friday.', t: at(12, 55), tries: 0, rang: 1 }],
   log: [], reorder: [],
 });
 
@@ -58,7 +60,7 @@ const QUIET = () => {
   const d = NORMAL();
   d.visits = d.visits.filter(v => ['v1', 'v2', 'v9', 'v12'].includes(v.id));
   d.payments = d.payments.slice(0, 2);
-  d.tasks = [];
+  d.tasks = []; d.calls = [];
   delete d.bills.s1; delete d.bills.s2;
   return d;
 };
@@ -103,6 +105,7 @@ const EVENING = () => {
     { id: 't2', kind: 'gcash', patient: 'Rica Aquino', payment: 'p3', what: 'Diamond Peel Facial', amount: 1699, ref: 'ending in 9054', t: at(17, 35) },
     { id: 't3', kind: 'unbilled', patient: 'Grace Tolentino', visit: 'v12', service: 'Collagen Facial', price: 1899, staff: 'Joy', t: at(20, 30) },
   ];
+  d.calls = [];
   d.outs = [{ what: 'Drinking water', amount: 350, t: at(15, 10) }];
   return d;
 };
@@ -220,7 +223,7 @@ Cora Yap|1976-11-22|2025-10|Referral|2026-11-02 hydra lea;2026-09-28 hydra lea
 Nora Quizon|1985-09-26|2026-12|Google Maps|2026-12-08 visit reyes`.split('\n').map((row, i) => {
     const [name, born, since, source, past] = row.split('|'), { packs = [], ...x } = extra[name] || {};
     return {
-      id: 'p' + i, name, born, since, source, phone: `0917 000 ${String(101 + i * 7).padStart(4, '0')}`, signed: !x.unsigned, due: x.due, alert: x.alert,
+      id: 'p' + i, name, born, since, source, phone: `0917 000 ${String(101 + i * 7).padStart(4, '0')}`, signed: !x.unsigned, wa: !!past && i % 4 !== 1, offers: !!past && i % 4 !== 1 && i % 3 !== 1, due: x.due, alert: x.alert,
       clinical: x.clinical || (past ? { allergies: 'None known', conditions: 'None reported', medicines: 'None', skin: 'Type III', notes: [] } : null),
       packs: packs.map(([title, sid, total, bought, ends, price], k) => ({ id: `p${i}k${k}`, title, sid, total, bought, ends, price })),
       past: past ? past.split(';').map(v => { const [date, sid, who, pk] = v.split(' '); return { date, sid, who, pack: pk ? `p${i}k0` : '' }; }) : [],
