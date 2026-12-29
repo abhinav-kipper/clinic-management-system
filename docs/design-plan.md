@@ -1,0 +1,123 @@
+# Design plan
+
+How the app should look, behave and speak, and why. Read this before changing a screen.
+
+Everything in the practice version is made up. Numbers such as the discount limit are examples, not a real clinic's rules.
+
+## The idea
+
+A small clinic runs its day from one web app: who is coming, who is being treated, who has paid, and whether the money is right at closing time. It must be easy for people who do not like software, and need very little maintenance.
+
+In one line: the calm of a good hotel front desk, with the clarity of a bank statement.
+
+## Look and feel
+
+- White background, soft grey work areas, dark brown text, bronze for the main button. Gold is decoration only.
+- Jost for everything people read and type. The serif, Cormorant, is for page titles only.
+- Show, don't describe. Dates, counts, people and progress are drawn as objects (a calendar leaf, coloured counters, punch dots), not written as sentences.
+- A page opens on what is happening now. Everything else is smaller and nearby.
+- Familiar beats clever: normal menus, lists and buttons that look the same on every screen.
+- No boxes inside boxes, no see-through panels, no decoration on working screens.
+- Text of 16 px or more for anything important. Buttons at least 44 px high.
+- Buttons react the moment they are pressed. Movement is short, shows that something changed, and is off for people who switch animations off.
+- Easy undo for small slips, instead of asking "Are you sure?".
+
+### Colours
+
+Colours work like a traffic light in earthy tones, always with a word next to them.
+
+| Colour | Means |
+|---|---|
+| Green | Done |
+| Orange | Waiting |
+| Bronze | In treatment |
+| Red | Not paid, or something is wrong |
+| White | Coming up |
+
+## Who sees what
+
+One app, one address, one login per person. The login decides which pages and buttons appear. In the real app the server must enforce these limits, not only hide buttons.
+
+| | Owner | Front desk | Doctor or nurse | Aesthetician |
+|---|---|---|---|---|
+| Opens on | Today | Appointments | My day | My day |
+| Today, with money and approvals | Yes | No | No | No |
+| Appointments | All | All | Own | Own |
+| Patients | Details, packages, spending | Details, packages | Details, medical notes | Details, sessions, a warning to ask first |
+| Medical notes | No | No | Yes | No |
+| Prices and checkout | Yes | Yes | No | No |
+| Daily close | Checks and closes | Counts the cash | No | No |
+| Reports | Yes | No | No | No |
+
+## Words
+
+Say Owner, Front desk, Doctor or nurse, Aesthetician. A visit is only ever Coming up, Waiting, In treatment, Not paid, Done or No-show.
+
+Say who does it, what to tap, and what happens next. Keep it to two short sentences.
+
+## The pages
+
+| Page | Its job |
+|---|---|
+| Today | The owner knows in ten seconds how the day is going and what needs an answer. "Needs you now" is a person or money waiting. "Can wait" is the rest |
+| Appointments | Book a caller while they are still on the phone. If a person, room or machine is taken, the app says so and offers the nearest free times |
+| Patients | Know who is in front of you. A package works like a punch card |
+| Checkout | Take the right amount in under a minute: cash with change, GCash, card, bank transfer or a mix |
+| Daily close | Finish the day knowing the money is right: unpaid visits, cash, card and GCash, invoice numbers |
+| My day | A nurse or aesthetician sees their own patients: who is here, who is next, which room |
+| Reports | Look back over a day, week, month or chosen dates. The one dark page, so it feels like a different room |
+
+## How a visit gets paid
+
+Nobody marks a visit as paid. Someone records the money received, and the visit becomes paid once the full amount is in.
+
+| Step | Who | What happens next |
+|---|---|---|
+| Arrived | Front desk | The person treating them sees it on My day |
+| Treated | Nurse, aesthetician or front desk | The visit turns red and appears under Ready to pay |
+| Paid | Front desk or owner | The visit turns green |
+| GCash or transfer checked | Owner | It counts as money received |
+| Day closed | Front desk counts, owner closes | The day is locked. Corrections are new entries |
+
+- A package visit uses one session and charges nothing.
+- A patient can pay before the treatment, or leave a deposit.
+- A small discount needs only a reason. A bigger one is sent to the owner, and nobody waits: the patient pays the lower price now, and if the owner says no, only the difference is left to pay.
+
+## How things connect
+
+If the app names a person, a visit or an amount, it can be opened, and it opens the same thing everywhere. A warning opens the exact place to fix it. Back always returns to where you came from.
+
+## Reports
+
+- An unfinished month is compared with the same days of the month before, so it is fair.
+- Every total is added up from the same list of payments, so they always agree. Money not checked yet is shown apart.
+- Every chart can be shown as a table.
+
+## The guide
+
+Each role has its own guide, about a minute per chapter. All words are in `prototype/guide.js`, with notes on how to write a step.
+
+- Each chapter starts on the person's first page and leads through the menu, so they learn the way there.
+- If the light is on it, it works. People try what they see, so Undo really undoes. What was only tried is put back at the next step.
+- The page scrolls slowly and the light glides, so it is clear where to look.
+- A chapter runs on made-up data and puts everything back. The real app must never use real patients for this.
+- The guide is offered at the first sign-in, and can be started again from the Guide page.
+
+## Sounds
+
+Taps, menus and moving through the guide are silent. Only a result is heard: something saved or paid, an undo, a missing answer, a finished chapter. Sounds are soft, low and made by the browser. A small speaker icon beside Guide switches them off.
+
+## Before a change is finished
+
+- It works on a phone, a tablet and a computer, with long names and large amounts.
+- Every visible button does something.
+- It can be used with a keyboard, and the text is easy to read.
+- `checks/run.sh` passes.
+
+## Next
+
+1. The people who will use it try the practice version, and we fix where they get stuck.
+2. Then the real app: saved data, real sign-in and automatic backups. Few moving parts, with hosting that someone else keeps running.
+3. Later: treatment and consent forms, stock, staff and commissions, expenses, and an Excel file for the accountant.
+
+Patient data belongs in a locked database. It never goes in this repository.
