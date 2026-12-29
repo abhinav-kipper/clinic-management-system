@@ -81,6 +81,7 @@ Nobody marks a visit as paid. Someone records the money received, and the visit 
 
 - A package visit uses one session and charges nothing.
 - A patient can pay before the treatment, or leave a deposit.
+- A discount can be any percentage or any amount in pesos. What counts is the money taken off, so typing pesos cannot get around the limit.
 - A small discount needs only a reason. A bigger one is sent to the owner, and nobody waits: the patient pays the lower price now, and if the owner says no, only the difference is left to pay.
 
 ## How things connect
@@ -132,7 +133,6 @@ The link in the practice version is an example. It goes on Google Maps only when
 2. Then the real app: saved data, real sign-in and automatic backups. Few moving parts, with hosting that someone else keeps running.
 3. Then, in this order:
    - **Signing the consent form.** When a patient arrives, new or already on file, the front desk hands over a tablet. The patient sees only their own form, reads it, signs with a finger and hands it back. The tablet then locks until staff unlock it.
-   - **Discounts of any size.** Type a percentage or an amount in pesos, not only 5, 10, 15 or 20 %. Small ones apply at once, bigger ones ask the owner, and the payment never has to wait.
    - **The menu, for owners.** Change prices, add or hide treatments, and choose what patients see online. A new price counts for new bookings only, and old bills keep the old price.
    - **Stock.** What is on the shelf, what is running low, and what each treatment uses.
 4. Later: staff and commissions, expenses, and an Excel file for the accountant.

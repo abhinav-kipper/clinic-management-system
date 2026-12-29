@@ -338,7 +338,7 @@ input[type=date]{display:block;width:100%;min-height:48px;padding:8px 14px;borde
 .items .off.no .amt,.items .off.asked .amt{display:none}.step{display:flex;align-items:center;gap:4px}.step b{min-width:24px;text-align:center;font-weight:600}.items .icon{background:none;color:var(--muted)}.items .icon:hover{background:#fff}
 .offer{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin:10px 10px 0;padding:12px 12px 12px 18px;border-radius:14px;background:linear-gradient(160deg,#F6EFE5,#F1E6D8)}.offer>span:nth-child(2){flex:1 1 130px;line-height:1.3}.offer b{font-weight:500}.offer small{display:block;font-size:.9375rem;color:#5F564E}.offer .btn{background:#fff}
 .adders{display:flex;flex-wrap:wrap;gap:8px;margin:16px 10px 0}.payer{max-width:560px;margin-bottom:22px}.payer .search{max-width:none}
-.picks.four{display:grid;grid-template-columns:repeat(4,1fr)}.picks.four span{justify-content:center;border-radius:12px;min-height:52px}.shop{margin:0 -10px}.shop .line:hover{background:var(--card)}.shop .mark{background:var(--soft)}.shop .tag{display:inline-block;margin-top:4px}
+.shop{margin:0 -10px}.shop .line:hover{background:var(--card)}.shop .mark{background:var(--soft)}.shop .tag{display:inline-block;margin-top:4px}
 @media(min-width:1240px){.even{grid-template-columns:1fr 1fr}}
 @media(min-width:900px){.duo:has(.till){grid-template-columns:minmax(0,1.45fr) minmax(330px,1fr)}}
 @media(max-width:760px){
@@ -497,7 +497,6 @@ main>:first-child{min-height:58px}.bar{align-items:center;gap:12px 16px;margin-b
 .ready{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin:-6px 0 18px}.ready .lab{margin-right:4px}.guest{text-decoration:none;color:inherit}.guest.owes{padding-right:12px;background:var(--bad-bg)}.guest.owes:hover{background:#F4D2CB}.guest.owes .ring{background:#C9685A}.guest.owes small{color:var(--bad);font-weight:500;font-variant-numeric:tabular-nums}.guest.owes svg.i{width:18px;height:18px;color:var(--bad)}
 .till .answer{margin-bottom:16px;text-align:left}.answer.ask{background:var(--soft);color:var(--ink)}.answer.ask svg{color:var(--accent)}.answer.lost{margin-bottom:14px;background:var(--bad-bg);color:var(--bad)}.answer.lost .btn{justify-content:center}.answer .mini{margin-top:8px}.answer .mini .btn{margin:0}
 .btn.small{min-height:36px;padding-inline:14px;background:var(--warn-bg);color:var(--warn)}
-.picks.four.tall span{flex-direction:column;justify-content:center;gap:0;padding:8px 4px}.picks.four.tall small{margin:0;font-size:.8125rem;white-space:nowrap}
 .tobuy{margin-top:14px;padding:0 10px}.tobuy h3{margin:0 0 4px;font-size:.9375rem;font-weight:500;color:var(--muted)}.tobuy li{display:flex;align-items:center;gap:12px;min-height:48px}.tobuy span{flex:1}.tobuy svg{color:var(--accent)}
 .toast [hidden]{display:none!important}
 
@@ -665,3 +664,9 @@ body.pub main>.pub1>:first-child{margin-left:0}
 @media(max-width:639px){body.pub .pub1{padding-inline:16px}.pub1 .odays>.icon{display:grid;min-width:36px;width:36px}.pub1 .mon{min-height:44px;margin:0;padding-right:96px;display:flex;align-items:center}.pub1 .odays{flex-wrap:wrap;justify-content:flex-end;gap:0;margin-top:-44px}.pub1 .odays>.icon{min-width:44px;width:44px;height:44px}.pub1 .odays [role=group]{flex:1 0 100%;order:3;gap:4px;margin-top:4px}.linkbox .btn{flex:1 0 100%}.linkbox{padding:12px}}
 @media(max-width:600px){.pub1{padding-top:16px}.ptop1 img{width:84px;height:84px}.ptop1 h1{font-size:1.9rem}.pcard{padding-inline:8px}}
 @media(prefers-reduced-motion:reduce){.pcard.picked{animation:none}.flip i,.flip i:after{transition:none}}
+
+/* Typed discounts */
+.howmuch{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.howmuch label{margin:0}.howmuch .seg button{padding-inline:16px;font-size:.9375rem}
+.pesos.after span{left:auto;right:18px}.pesos.after input{padding-left:16px;padding-right:46px}
+#off .change{align-items:center;margin-bottom:12px}#off .change small{display:block;font-size:.9375rem;font-weight:400}#off .quick .btn{background:var(--soft)}#off .quick [aria-pressed=true]{background:var(--accent);color:#fff;box-shadow:none}
+#off-ask .i{color:var(--ok)}#off-ask.toowner,#off-ask.toowner .i{color:var(--warn)}
