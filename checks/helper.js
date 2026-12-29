@@ -1,0 +1,2 @@
+exports.as=async(p,r)=>{if(await p.isVisible('#role')){await p.click('#role');await p.click(`.pop [data-as=${r}]`)}else{await p.waitForTimeout(300);if(!await p.evaluate(()=>document.querySelector('#menu').open))await p.click('#open-menu');await p.click('#role2');await p.click(`#menu [data-as=${r}]`)}};
+exports.day=async(p,i)=>{await p.click('#bk-day');for(let k=0;k<4&&!await p.locator(`[data-bkday="${i}"]`).count();k++)await p.click('#bkday-next');await p.click(`[data-bkday="${i}"]`)};

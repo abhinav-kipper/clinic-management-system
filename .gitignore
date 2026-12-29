@@ -1,0 +1,6 @@
+node_modules/
+checks/out/
+.DS_Store
+.env*
+checks/k/
+checks/rp/
