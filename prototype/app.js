@@ -39,7 +39,7 @@
   // Treatments share three rooms; consultations use the doctor's own room.
   const rooms = list => { [...list].sort((a, b) => a.t - b.t).forEach((v, i, all) => { v.room = inDoctors(serviceOf(v)) ? 'Doctor’s room' : ['Room 1', 'Room 2', 'Room 3'].find(r => !all.slice(0, i).some(x => x.room === r && x.t + x.len > v.t)); }); return list; };
   const setClock = day => { NOW = DAYS[day][2] || NOON; };
-  const fresh = day => { setClock(day); const d = DAYS[day][1](); d.outs ||= []; d.close = { pieces: {}, counted: null, ok: {}, stage: 'open', why: '' }; d.people = PEOPLE(); d.days = WEEK(d.people); Object.values(d.days).forEach(rooms); rooms(d.visits); d.shop = SHOP(d.days, d.people); d.cancelled = []; d.reminded = {}; d.texts = {}; d.wording = ''; d.online = { on: 1, hide: ['tattoo', 'scar'], prices: 1 }; const mon = 6; d.days[mon].push({ ...book('o1', at(15), 'joy', 'Joana Perez', 'signature', 'unsure', 'To pay on the day', { pack: '', online: 1, phone: '0917 000 0852' }), room: 'Room 1' }); return { day, data: d, date: 0, view: null, earlier: false, all: false, q: '', filter: 'all', role: 'owner' }; };
+  const fresh = day => { setClock(day); const d = DAYS[day][1](); d.outs ||= []; d.close = { pieces: {}, counted: null, ok: {}, stage: 'open', why: '' }; d.people = PEOPLE(); d.days = WEEK(d.people); Object.values(d.days).forEach(rooms); rooms(d.visits); d.made = 2; [d.visits, ...Object.values(d.days)].flat().forEach(v => fillIn(v, d.people)); d.payments.forEach((p, k) => { p.id ||= 'm' + k; }); d.shop = SHOP(d.days, d.people); d.cancelled = []; d.reminded = {}; d.texts = {}; d.wording = ''; d.online = { on: 1, hide: ['tattoo', 'scar'], prices: 1 }; const mon = 6; d.days[mon].push({ ...book('o1', at(15), 'joy', 'Joana Perez', 'signature', 'unsure', 'To pay on the day', { pack: '', online: 1, from: 'Google Maps', phone: '0917 000 0852' }), room: 'Room 1' }); return { day, data: d, date: 0, view: null, earlier: false, all: false, q: '', filter: 'all', role: 'owner' }; };
   state = fresh('normal');
   const D = () => state.data;
   const dayVisits = i => i ? D().days[i] : D().visits;
@@ -51,7 +51,31 @@
   };
   const visit = id => { if (id?.startsWith('h-')) { const [, a, k] = id.split('-'); return pastOf(person(a), k); } for (const i of SPAN) { const v = dayVisits(i).find(v => v.id === id); if (v) return v; } };
 
-  const look = v => care() && v.status === 'unbilled' ? STATUS.done : [v.status === 'unbilled' && held(bill(v.id)) ? 'Owner to decide' : partPaid(v) ? 'Part paid' : STATUS[v.status][0], STATUS[v.status][1]];
+  /* ---------- Several treatments in one visit, and how long each one takes ---------- */
+  // Every treatment has its own time, person and room. The ones of one visit share a group, named after one of them, and one bill.
+  const partsOf = v => v?.group ? dayVisits(dayOf(v.id)).filter(x => x.group === v.group).sort((a, b) => a.t - b.t) : v ? [v] : [];
+  const GOING = ['booked', 'unsure', 'here', 'now'], MOVES = ['booked', 'unsure', 'here', 'noshow'];
+  const toDo = v => partsOf(v).filter(x => GOING.includes(x.status));
+  const waits = v => v.status === 'unbilled' && !!v.group && toDo(v).length > 0; // finished, but the patient has more to do before paying
+  const stand = v => waits(v) ? 'done' : v.status;
+  const nth = v => { if (!v.group) return ''; const l = partsOf(v); return `${l.indexOf(v) + 1} of ${l.length}`; };
+  // When treatments leave the group (cancelled, or moved to another day), the bill stays with the ones that remain
+  const splitOff = gone => {
+    const g = gone[0].group; if (!g) return;
+    const stay = partsOf(gone[0]).filter(x => !gone.includes(x)); if (!stay.length) return;
+    const lead = stay.find(x => x.id === g) || stay[0], d = D();
+    if (lead.id !== g) { const b = d.bills[g]; if (b) { delete d.bills[g]; d.bills[lead.id] = { ...b, id: lead.id, visit: lead.id }; } d.payments.forEach(p => { if (p.bill === g) p.bill = lead.id; }); d.tasks.forEach(t => { if (t.visit === g) t.visit = lead.id; if (t.bill === g) t.bill = lead.id; }); }
+    const tie = l => l.forEach(x => { if (l.length > 1) x.group = l.includes(lead) ? lead.id : l[0].id; else delete x.group; }); tie(stay); tie(gone);
+  };
+  // The person who treats presses start and end. The clock of this practice version stands still, so the seconds come from the real one.
+  const LOADED = Date.now(), startOf = v => (v.real || LOADED) - (NOW - v.began) * 6e4, minsOf = v => v.took ?? Math.max(1, Math.round((Date.now() - startOf(v)) / 6e4)), till = v => (v.status === 'now' ? v.began ?? v.t : v.t) + v.len;
+  const stopped = v => { v.took = minsOf(v); delete v.real; if (!v.price || D().bills[v.group || v.id]?.done) { v.status = 'done'; if (v.pack) v.pay = 'Used one package session'; } else { v.status = 'unbilled'; v.pay = 'Ready for checkout'; } };
+  const hms = ms => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`; };
+  const ticker = v => { const s = Date.now() - startOf(v), over = s > v.len * 6e4; return `<div class="ticker ${over ? 'over' : ''}" data-from="${startOf(v)}" data-len="${v.len}"><span>Started ${clock(v.began)}</span><b role="timer">${hms(s)}</b><small>of ${v.len} min</small><div class="fill" aria-hidden="true"><i style="width:${Math.min(100, s / v.len / 600)}%"></i></div></div>`; };
+  setInterval(() => document.querySelectorAll('.ticker').forEach(e => { const s = Date.now() - e.dataset.from, n = +e.dataset.len; e.querySelector('b').textContent = hms(s); e.querySelector('i').style.width = Math.min(100, s / n / 600) + '%'; e.classList.toggle('over', s > n * 6e4); }), 1000);
+  const chain = v => v.group ? `<ol class="chain" aria-label="Treatments in this visit">${partsOf(v).map(x => `<li><button type="button" data-visit="${x.id}"${x === v ? ' aria-current="true"' : ''}><time>${clock(x.t)}</time><span><b>${esc(x.service)}</b><small>${staff(x.who).short}</small></span>${x.status === 'booked' ? '' : `<span class="tag ${look(x)[1]}">${look(x)[0]}</span>`}</button></li>`).join('')}</ol>` : '';
+
+  const look = v => waits(v) ? ['Finished', 'ok'] : care() && v.status === 'unbilled' ? STATUS.done : [v.status === 'unbilled' && held(bill(v.id)) ? 'Owner to decide' : partPaid(v) ? 'Part paid' : STATUS[v.status][0], STATUS[v.status][1]];
 
   /* ---------- What each task says ---------- */
   // A discount always keeps its share of the bill (pct). When pesos were typed, those are kept too, and are what people read.
@@ -73,9 +97,9 @@
     },
     gcash: {
       icon: 'smartphone', title: t => t.how === 'Bank transfer' ? 'Check a bank transfer' : 'Check a GCash payment',
-      line: t => `${esc(t.patient)}, ${money(t.amount)}. Reference ${esc(t.ref)}.`,
+      line: t => `${esc(t.patient)}, ${money(t.amount)}.${t.ref ? ` Reference ${esc(t.ref)}.` : ''}`,
       intro: t => `Open the clinic’s ${t.how === 'Bank transfer' ? 'bank account' : 'GCash'} and look for this payment. A screenshot from the patient is not enough.`,
-      facts: t => [['Patient', esc(t.patient)], ['Amount', money(t.amount), 1], ['Reference', esc(t.ref)], ['For', esc(t.what)], ['Recorded', clock(t.t)]],
+      facts: t => [['Patient', esc(t.patient)], ['Amount', money(t.amount), 1], ['Reference', esc(t.ref || 'On the photo')], ['For', esc(t.what)], ['Recorded', clock(t.t)]],
       yes: 'Yes, the money is there', no: 'I can’t find it',
     },
     unbilled: {
@@ -103,8 +127,8 @@
     let said;
     if (t.kind === 'discount') {
       const b = bill(t.bill || t.visit); if (b) b.off = { pct: t.pct, pesos: t.pesos, base: t.price, why: t.why, state: yes ? 'ok' : 'no' };
-      if (yes) { if (v && !v.pack) { v.full = v.full || v.price; v.price = r2(v.full - v.full * t.pct / 100); v.pay = `To pay ${peso(v.price)}, ${offAmt(t)} discount approved`; } said = `Approved ${offAmt(t)} discount for ${t.patient}`; }
-      else { if (v) v.pay = 'Discount declined'; said = `Declined ${offAmt(t)} discount for ${t.patient}`; }
+      if (yes) { for (const x of partsOf(v)) if (!x.pack) { x.full = x.full || x.price; x.price = r2(x.full - x.full * t.pct / 100); x.pay = `To pay ${peso(x.price)}, ${offAmt(t)} discount approved`; } said = `Approved ${offAmt(t)} discount for ${t.patient}`; }
+      else { partsOf(v).forEach(x => { x.pay = 'Discount declined'; }); said = `Declined ${offAmt(t)} discount for ${t.patient}`; }
       if (yes && b && !b.done) { d.tasks = d.tasks.filter(x => x !== t); if (!sums(b).due && !needsName(b)) { finishBill(b); b.just = false; } } // already paid at the lower price, or free
     } else if (t.kind === 'refund') {
       if (yes) { d.payments.push({ how: t.how, amount: -t.amount, bill: t.bill, t: NOW, by: 'Owner' }); if (t.how === 'Cash') d.close.counted = null; said = `Approved ${peso(t.amount)} refund for ${t.patient}`; }
@@ -134,9 +158,9 @@
   const checked = () => D().payments.filter(p => !p.unchecked);
 
   const slot = (v, style = '') => {
-    const st = STATUS[v.status], label = `${clock(v.t)}, ${v.patient}, ${v.service}, ${staff(v.who).short}, ${st[0]}`;
-    const gone = Math.max(0, Math.min(100, (NOW - v.t) / v.len * 100));
-    return `<button class="slot s-${v.status} w-${v.who} ${seeing() && kindToday(v) !== seeing() ? 'dim' : ''}" data-visit="${v.id}" style="left:${pct(v.t)}%;width:calc(${v.len / 7.2}% - 3px);--p:${gone}%;${style}" aria-label="${esc(label)}" title="${esc(label)}"><i>${initials(v.patient)}</i><span><b>${nick(v.patient)}</b><small>${esc(v.short)}</small></span></button>`;
+    const label = `${clock(v.t)}, ${v.patient}, ${v.service}, ${staff(v.who).short}, ${look(v)[0]}`;
+    const gone = Math.max(0, Math.min(100, (NOW - (v.began ?? v.t)) / v.len * 100));
+    return `<button class="slot s-${stand(v)} w-${v.who} ${seeing() && kindToday(v) !== seeing() ? 'dim' : ''}" data-visit="${v.id}" style="left:${pct(v.t)}%;width:calc(${v.len / 7.2}% - 3px);--p:${gone}%;${style}" aria-label="${esc(label)}" title="${esc(label)}"><i>${initials(v.patient)}</i><span><b>${nick(v.patient)}</b><small>${esc(v.short)}</small></span></button>`;
   };
   const at01 = () => Math.max(0, Math.min(1, pct(NOW) / 100));
   const hours = () => { let o = ''; for (let h = 10; h <= 22; h += 2) o += Math.abs(h * 60 - NOW) < 55 ? '' : `<span style="left:${pct(h * 60)}%">${(h + 11) % 12 + 1} ${h < 12 ? 'AM' : 'PM'}</span>`; return `<div class="hours" aria-hidden="true">${o}</div>`; };
@@ -150,19 +174,19 @@
   // The date as a leaf from a wall calendar
   const when = (i, page, title) => { const [wd, rest] = DATES[i].full.split(', '), [n, m] = rest.split(' '); return `<div class="when"><span class="leaf" aria-hidden="true"><b>${m.slice(0, 3)}</b><span>${n}</span></span><div><h1 tabindex="-1" id="h1">${page ? `<span class="sr">${page}, </span>` : ''}${title || (i ? wd : 'Today')}<span class="sr">, ${i ? rest : DATES[i].full}</span></h1><p>${i ? away(i) : page ? `<span class="wide">${wd}</span><span class="slim">${page}</span>` : wd}</p></div></div>`; };
   // Today has two looks: a schedule by staff member, or a list. A phone starts with the list.
-  const kindToday = v => ['booked', 'unsure'].includes(v.status) ? 'ahead' : v.status;
+  const kindToday = v => ['booked', 'unsure'].includes(v.status) ? 'ahead' : stand(v);
   const seeing = () => state.see && D().visits.some(v => kindToday(v) === state.see) ? state.see : '';
   const lookNow = () => state.look || (matchMedia('(max-width:760px)').matches ? 'list' : 'plan');
   const overview = () => { const l = lookNow(); return `<div class="overview">${tally(D().visits)}<div class="seg" id="t-look" role="group" aria-label="Show the day as">${[['plan', 'Schedule', 'chart-no-axes-gantt'], ['list', 'List', 'list']].map(([k, n, ic]) => `<button id="look-${k}" data-look="${k}" aria-pressed="${l === k}">${icon(ic)}${n}</button>`).join('')}</div></div>`; };
   // Counters that also explain the colours, and show only that kind when tapped
   const tally = l => {
-    const n = (...s) => l.filter(v => s.includes(v.status)).length;
+    const n = (...s) => l.filter(v => s.includes(stand(v))).length;
     const all = [['done', n('done')], ['now', n('now')], ['here', n('here')], ['unbilled', n('unbilled')], ['ahead', n('booked', 'unsure')], ['noshow', n('noshow')]];
     return `<ul class="tally" aria-label="Show only">${all.filter(a => a[1]).map(([k, x]) => `<li><button id="see-${k}" data-see="${k}" aria-pressed="${seeing() === k}"><b class="${KINDS[k][1]}">${x}</b>${KINDS[k][0]}</button></li>`).join('')}</ul>`;
   };
   const inside = () => {
-    const l = D().visits.filter(v => ['now', 'here'].includes(v.status)).sort((a, b) => a.t - b.t);
-    return `<div class="inside" role="group" aria-label="In the clinic now"><span class="lab">${l.length ? 'In the clinic' : 'Nobody in the clinic'}</span>${l.slice(0, 4).map(v => { const on = v.status === 'now', p = Math.max(4, Math.min(100, (NOW - v.t) / v.len * 100)); return `<button class="guest ${v.status}" data-visit="${v.id}"><span class="ring" style="--p:${on ? p : 100}%"><i>${initials(v.patient)}</i></span><span><b>${esc(v.patient.split(' ')[0])}</b><small>${on ? `Until ${clock(v.t + v.len)}` : 'Waiting'}</small></span></button>`; }).join('')}${l.length > 4 ? `<button class="btn plain" data-see="here" aria-label="${l.length - 4} more in the clinic">+${l.length - 4}</button>` : ''}</div>`;
+    const l = D().visits.filter(v => ['now', 'here'].includes(v.status) && v === ['now', 'here'].map(s => partsOf(v).find(x => x.status === s)).find(Boolean)).sort((a, b) => a.t - b.t); // one person, one circle
+    return `<div class="inside" role="group" aria-label="In the clinic now"><span class="lab">${l.length ? 'In the clinic' : 'Nobody in the clinic'}</span>${l.slice(0, 4).map(v => { const on = v.status === 'now', p = Math.max(4, Math.min(100, (NOW - (v.began ?? v.t)) / v.len * 100)); return `<button class="guest ${v.status}" data-visit="${v.id}"><span class="ring" style="--p:${on ? p : 100}%"><i>${initials(v.patient)}</i></span><span><b>${esc(v.patient.split(' ')[0])}</b><small>${on ? `Until ${clock(till(v))}` : 'Waiting'}</small></span></button>`; }).join('')}${l.length > 4 ? `<button class="btn plain" data-see="here" aria-label="${l.length - 4} more in the clinic">+${l.length - 4}</button>` : ''}</div>`;
   };
 
   // Tasks: one line of what, one line of why, the amount on the right
@@ -199,7 +223,7 @@
   const appts = () => {
     const all = [...D().visits].sort((a, b) => a.t - b.t);
     const next = all.filter(v => !['done', 'unbilled', 'noshow'].includes(v.status)), k = seeing(), show = k ? all.filter(v => kindToday(v) === k) : state.earlier ? all : next.slice(0, matchMedia('(max-width:760px)').matches ? 3 : 6);
-    return `<section class="card next day" aria-label="The clinic’s day as a list"><h2>${k ? KINDS[k][0] : state.earlier ? 'All appointments' : 'Now and next'}</h2>${show.length ? `<ul class="lines">${show.map(v => `<li><button class="line" data-visit="${v.id}"><time>${clock(v.t)}</time><span class="what"><strong>${esc(v.patient)}</strong><small>${esc(v.service)}, ${staff(v.who).short}</small></span>${v.status === 'booked' ? '' : `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>`}</button></li>`).join('')}</ul>` : '<p class="note">No more appointments today.</p>'}
+    return `<section class="card next day" aria-label="The clinic’s day as a list"><h2>${k ? KINDS[k][0] : state.earlier ? 'All appointments' : 'Now and next'}</h2>${show.length ? `<ul class="lines">${show.map(v => `<li><button class="line" data-visit="${v.id}"><time>${clock(v.t)}</time><span class="what"><strong>${esc(v.patient)}</strong><small>${esc(v.service)}, ${staff(v.who).short}${v.group ? ` (${nth(v)})` : ''}</small></span>${v.status === 'booked' ? '' : `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>`}</button></li>`).join('')}</ul>` : '<p class="note">No more appointments today.</p>'}
       ${!k && (all.length > show.length || state.earlier) ? `<button class="btn soft wide" id="earlier" data-do="earlier">${state.earlier ? 'Show less' : `Show all ${all.length}`}</button>` : ''}</section>`;
   };
 
@@ -282,13 +306,13 @@
 
   /* ---------- My day: for the people who treat ---------- */
   const myday = () => {
-    const l = D().visits.filter(v => v.who === role().staff).sort((a, b) => a.t - b.t), v = ['now', 'here'].map(s => l.find(x => x.status === s)).find(Boolean) || l.find(x => ['booked', 'unsure'].includes(x.status)), p = v && byName(v.patient), more = l.filter(x => x !== v);
-    const act = v && { here: ['now', 'Start treatment'], now: ['unbilled', 'Treatment finished'] }[v.status];
+    const l = D().visits.filter(v => v.who === role().staff).sort((a, b) => a.t - b.t), ready = x => toDo(x)[0] === x, v = l.find(x => x.status === 'now') || l.find(x => x.status === 'here' && ready(x)) || l.find(x => x.status === 'here') || l.find(x => ['booked', 'unsure'].includes(x.status)), p = v && byName(v.patient), more = l.filter(x => x !== v);
+    const busy2 = v && partsOf(v).find(x => x !== v && x.status === 'now'), act = v && { here: ['now', busy2 ? `${staff(busy2.who).short} has finished, start now` : 'Start treatment'], now: ['unbilled', 'End treatment'] }[v.status];
     return `<div class="bar">${when(0, 'My day')}</div>
-      <div class="grid duo">${v ? `<section class="card mine"><p class="lab">${{ now: 'With you now', here: 'Waiting for you' }[v.status] || 'Next'}</p><div class="whom">${face(v.patient, 'big')}<div><h2>${esc(v.patient)}</h2><p>${esc(v.service)}</p></div></div>
+      <div class="grid duo">${v ? `<section class="card mine"><p class="lab">${busy2 ? `With ${staff(busy2.who).short} now` : { now: 'With you now', here: 'Waiting for you' }[v.status] || 'Next'}</p><div class="whom">${face(v.patient, 'big')}<div><h2>${esc(v.patient)}</h2><p>${esc(v.service)}</p></div></div>
         ${meta([['clock', `${clock(v.t)} to ${clock(v.t + v.len)}`], ['door-open', v.room + (serviceOf(v)?.machine ? `, ${serviceOf(v).machine}` : '')]])}
         ${p?.alert ? `<p class="wait">${icon('shield-alert')}${state.role === 'doctor' ? 'Read the medical notes before any treatment.' : 'Ask the nurse or doctor before any treatment.'}</p>` : ''}
-        ${steps(v, 0)}${act ? `<button class="btn main big" data-status="${v.id} ${act[0]}">${act[1]}</button>` : `<p class="hintline">${icon('clock')}Not here yet. The front desk checks patients in.</p>`}${p ? `<a class="btn big" href="#patients/${p.id}">Patient page</a>` : ''}</section>`
+        ${v.status === 'now' ? ticker(v) : ''}${chain(v)}${steps(v, 0)}${act ? `<button class="btn ${busy2 ? '' : 'main'} big" data-status="${v.id} ${act[0]}">${act[1]}</button>` : `<p class="hintline">${icon('clock')}Not here yet. The front desk checks patients in.</p>`}${p ? `<a class="btn big" href="#patients/${p.id}">Patient page</a>` : ''}</section>`
       : `<section class="card"><div class="clear"><span class="mark">${icon('check')}</span><div><h3>No more patients today</h3><p>New bookings for you show up here.</p></div></div></section>`}
       <section class="card"><h2>${v ? 'The rest of your day' : 'Your day'} ${more.length ? `<span class="num">${more.length}</span>` : ''}</h2>${more.length ? `<ul class="lines">${more.map(x => `<li><button class="line" data-visit="${x.id}"><time>${clock(x.t)}</time><span class="what"><strong>${esc(x.patient)}</strong><small>${esc(x.service)}</small></span>${x.status === 'booked' ? '' : `<span class="tag ${look(x)[1]}">${look(x)[0]}</span>`}</button></li>`).join('')}</ul>` : '<p class="note">Nobody else booked.</p>'}</section></div>${practice()}`;
   };
@@ -302,7 +326,7 @@
   const openTask = id => {
     const t = D().tasks.find(x => x.id === id), k = TASK[t.kind];
     openId = id;
-    $('panel').innerHTML = `<form class="panel" novalidate>${panelHead(k.title(t))}<div class="pbody">${k.intro ? `<p>${k.intro(t)}</p>` : ''}${facts(k.facts(t))}
+    $('panel').innerHTML = `<form class="panel" novalidate>${panelHead(k.title(t))}<div class="pbody">${k.intro ? `<p>${k.intro(t)}</p>` : ''}${facts(k.facts(t))}${(x => x?.photo ? photoPic(x.id, x.photo, 'wide') : '')(t.payment && D().payments.find(x => x.id === t.payment))}
       ${t.missing ? lostBox(t, 1) : ''}${taskLinks(t)}${t.kind === 'stock' ? '' : '<label for="note">Your note <span id="opt">(optional)</span></label><textarea id="note" aria-describedby="err"></textarea><p class="err" id="err" role="alert"></p>'}</div>
       <div class="pfoot">${t.kind === 'unbilled' ? `<a class="btn main big" href="#checkout/${t.visit}">Take payment, ${peso(dueOf(visit(t.visit)))}</a>` : ''}<button type="button" class="btn ${t.kind === 'unbilled' ? '' : 'main'} big" data-settle="yes">${k.yes}</button><button type="button" class="btn big" data-settle="no">${k.no}</button></div></form>`;
     show(true);
@@ -340,65 +364,77 @@
     if (v.pack) return [['Payment', v.status === 'done' ? 'Used one package session' : 'Uses one package session']];
     if (!v.price && !s.pays.length) return [['Payment', esc(v.pay)]];
     const how = s.pays.map(p => `${p.amount < 0 ? 'Refund, ' : ''}${p.how} ${peso(Math.abs(p.amount))}${p.unchecked ? ', not checked yet' : ''}`).join('<br>');
-    if (b.done) return [['Paid', money(s.paid), 1], ['How', how], ['Taken by', `${s.pays[0]?.by || 'Front desk'}, ${clock(b.done)}`], ['Invoice', b.invoice ? esc(b.invoice) : 'No number yet']];
+    if (b.done) return [[v.group && partsOf(v).length > 1 ? 'Paid, whole visit' : 'Paid', money(s.paid), 1], ['How', how], ['Taken by', `${s.pays[0]?.by || 'Front desk'}, ${clock(b.done)}`], ['Invoice', b.invoice ? esc(b.invoice) : 'No number yet']];
+    if (v.group && partsOf(v).length > 1) return [['Price', money(v.full || v.price)], ['Whole visit', money(s.total)], ...(s.paid ? [['Paid ahead', how]] : []), ['To pay', money(s.due), 1]];
     return [['Price', money(v.full || v.price)], ...(s.cutBy ? [[b.off.pesos ? 'Discount' : `Discount, ${offAmt(b.off)}`, money(-s.cutBy)]] : []), ...(s.paid ? [['Paid ahead', how]] : []), ['To pay', money(s.due), 1]];
   };
   const openVisit = id => {
-    const v = visit(id), st = look(v), i = v.iso ? -99 : dayOf(id), ask = D().tasks.find(t => t.visit === id && t.kind === 'discount'), p = byName(v.patient), b0 = bill(id), here = cur()?.visit === id, due = sums(b0).due;
+    const v = visit(id), st = look(v), i = v.iso ? -99 : dayOf(id), p = byName(v.patient), b0 = bill(id), ask = D().tasks.find(t => t.visit === b0.id && t.kind === 'discount'), here = cur()?.id === b0.id, due = sums(b0).due, all = partsOf(v), many = all.length > 1, w = staff(v.who).short, left = toDo(v).filter(x => x !== v), busy2 = all.find(x => x !== v && x.status === 'now');
     if (bk) { resume = bk; bk = null; }
     openId = null;
-    const b = (to, text, main) => `<button class="btn ${main === 1 ? 'main big' : main ? 'big' : ''}" data-status="${id} ${to}">${text}</button>`, go = (text, cls = 'btn big') => here ? '' : `<a class="${cls}" href="#checkout/${id}">${text}</a>`;
+    const b = (to, text, main) => `<button class="btn ${main === 1 ? 'main big' : main ? 'big' : ''}" data-status="${id} ${to}">${text}</button>`, go = (text, cls = 'btn big') => here ? '' : `<a class="${cls}" href="#checkout/${b0.id}">${text}</a>`;
     const move = i < 0 ? `<button class="btn" data-redo="${id}">Book a new time</button>` : `<button class="btn" data-move="${id}">${v.status === 'noshow' ? 'Book a new time' : 'Move'}</button>`;
-    const treat = { here: b('now', 'Start treatment', 1), now: !care() && due ? b('unbilled pay', `Finish and take payment, ${peso(due)}`, 1) + b('unbilled', 'Finish, pay later', 2) : b('unbilled', 'Treatment finished', 1) };
-    const first = i ? (v.status === 'unsure' && !care() ? b('booked', 'Patient confirmed', 1) : '') : (care() ? treat : { booked: b('here', 'Patient has arrived', 1), unsure: b('here', 'Patient has arrived', 1), ...treat, unbilled: go(`Take payment, ${peso(due)}`, 'btn main big') })[v.status] || '';
-    const rest = care() ? '' : { booked: move + (i === 0 ? b('noshow', 'No-show') : ''), unsure: move + (i === 0 ? b('booked', 'They confirmed') + b('noshow', 'No-show') : ''), here: b('booked', 'Not here yet'), noshow: move + (i < 0 ? '' : b('here', 'Came late')), done: p ? `<button class="btn" data-redo="${id}">Book next visit</button>` : '' }[v.status] || '';
-    const canCancel = !care() && ['booked', 'unsure'].includes(v.status), early = i >= 0 && !care() && due && !shutDay() && ['booked', 'unsure', 'here', 'now'].includes(v.status);
+    // Only the person who treats starts and ends a treatment. The desk can do it for them if they forgot.
+    const treat = !care() ? { now: left.length ? b('unbilled', `End for ${w}`, 2) : due ? b('unbilled pay', `End for ${w} and take payment`, 2) + b('unbilled', 'End, pay later', 2) : b('unbilled', `End for ${w}`, 2) }
+      : v.who !== role().staff ? {} : { here: busy2 ? b('now', `${staff(busy2.who).short} has finished, start now`, 2) : b('now', 'Start treatment', 1), now: b('unbilled', 'End treatment', 1) };
+    const first = i ? (v.status === 'unsure' && !care() ? b('booked', 'Patient confirmed', 1) : '') : (care() ? treat : { booked: b('here', 'Patient has arrived', 1), unsure: b('here', 'Patient has arrived', 1), ...treat, unbilled: waits(v) ? '' : go(`Take payment, ${peso(due)}`, 'btn main big') })[v.status] || '';
+    const rest = care() ? '' : { booked: move + (i === 0 ? b('noshow', 'No-show') : ''), unsure: move + (i === 0 ? b('booked', 'They confirmed') + b('noshow', 'No-show') : ''), here: (busy2 ? '' : b('now', `Start for ${w}`)) + b('booked', 'Not here yet'), noshow: move + (i < 0 ? '' : b('here', 'Came late')), done: p ? `<button class="btn" data-redo="${id}">Book next visit</button>` : '' }[v.status] || '';
+    const canCancel = !care() && ['booked', 'unsure'].includes(v.status), early = i >= 0 && !care() && due && !shutDay() && (GOING.includes(v.status) || waits(v)), more = i >= 0 && !care() && !shutDay() && !b0.done && !v.online && [...GOING, 'unbilled'].includes(v.status);
     const web = v.online && v.status === 'unsure' && !care() && i >= 0, same = web && D().people.find(x => digits(x.phone) === digits(v.phone));
-    const wait = care() ? { booked: 'The front desk checks patients in when they arrive.', unsure: 'The front desk checks patients in when they arrive.', unbilled: 'Your part is done. The front desk takes the payment.' }[v.status] : '';
-    $('panel').innerHTML = `<div class="panel">${panelHead(esc(v.patient))}<div class="pbody">${web ? `<p><span class="tag warn">Booked online</span></p>` : steps(v, i) || `<p><span class="tag ${st[1]}">${st[0]}</span></p>`}${facts([
+    const wait = care() ? { booked: 'The front desk checks patients in when they arrive.', unsure: 'The front desk checks patients in when they arrive.', unbilled: left.length ? '' : 'Your part is done. The front desk takes the payment.', here: busy2 ? `Still with ${staff(busy2.who).short} for ${esc(busy2.service)}.` : '' }[v.status] : { here: busy2 ? `Now with ${staff(busy2.who).short}. ${w} is next.` : `${w} taps Start when the treatment begins.`, now: `${w} taps Treatment finished at the end.` }[i ? '' : v.status] || (waits(v) ? `Not ready to pay yet. Next: ${esc(left[0].service)} with ${staff(left[0].who).short}.` : '');
+    $('panel').innerHTML = `<div class="panel">${panelHead(esc(v.patient))}<div class="pbody">${web ? `<p><span class="tag warn">Booked online</span></p>` : steps(v, i) || `<p><span class="tag ${st[1]}">${st[0]}</span></p>`}${v.status === 'now' ? ticker(v) : ''}${chain(v)}${facts([
       ['When', `${v.iso ? date(v.iso, 1) : i ? DATES[i].full : 'Today'}, ${clock(v.t)} to ${clock(v.t + v.len)}`], ['Service', esc(v.service)], ['With', staff(v.who).name], ['Where', v.room + (serviceOf(v)?.machine ? `, ${serviceOf(v).machine}` : '')], ...(serviceOf(v)?.med && ['booked', 'unsure', 'here'].includes(v.status) ? [['Needed first', 'Assessment and signed consent']] : []),
-      ...(v.phone || p ? [['Mobile', esc(v.phone || p.phone)]] : []), ...(care() || v.status === 'noshow' ? [] : payFacts(v)), ...(v.note ? [['Note', esc(v.note)]] : []), ...(v.moved ? [['Moved', esc(v.moved)]] : [])])}
+      ...(v.took ? [['Time taken', `${v.took} min, ${v.len} planned<br>${clock(v.began)} to ${clock(v.began + v.took)}`]] : []), ...(v.phone || p ? [['Mobile', esc(v.phone || p.phone)]] : []), ...(care() || v.status === 'noshow' ? [] : payFacts(v)), ...(v.from && !care() ? [['How they booked', v.from + (v.online ? ', online' : '')]] : []), ...(v.note ? [['Note', esc(v.note)]] : []), ...(v.moved ? [['Moved', esc(v.moved)]] : [])])}
       ${web ? `${same || p ? `<p class="hintline">${icon('users')}<span>${same ? `This number belongs to ${esc(same.name)}.` : `There is already a ${esc(p.name)} with another number. Ask if it is the same person.`}</span></p>` : ''}<label for="on-text">Message to ${esc(firstOf(v))}</label><textarea id="on-text" rows="5">${esc(webText(v, i))}</textarea>` : ''}${wait ? `<p class="hintline">${icon('clock')}${wait}</p>` : ''}${care() ? '' : [ask, ...sums(b0).pays.filter(x => x.unchecked).map(x => D().tasks.find(t => t.payment === x.id))].filter(Boolean).map(t => owner() ? `<button class="btn big" data-task="${t.id}">${TASK[t.kind].title(t)}</button>` : t === ask ? `<p class="hintline">${icon('tag')}Asked the owner for ${offAmt(t)} off. No need to wait: the payment can go on.</p>` : '').join('')}
-      <div class="links">${early && !web ? go('Pay now or leave a deposit', 'btn') : ''}${!care() && b0.done ? go('See receipt', 'btn') : ''}${p && pid() !== p.id ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${!v.iso && !care() && page()[0] !== 'appointments' ? `<button class="btn" data-spot="${id}">See in calendar</button>` : ''}</div></div>
-      <div class="pfoot">${web ? `<button class="btn main big" id="on-yes" data-webyes="${id}">Confirm and copy message</button><div class="mini">${move}</div>` : `${first}${rest ? `<div class="mini">${rest}</div>` : ''}`}${canCancel ? `<button class="btn drop big" data-cancel="${id}">Cancel appointment</button>` : ''}${web || first || rest ? '' : '<button class="btn big" data-do="close">Close</button>'}</div></div>`;
+      <div class="links">${more ? `<button class="btn" data-more1="${id}">${icon('plus')}Add a treatment</button>` : ''}${early && !web ? go('Pay now or leave a deposit', 'btn') : ''}${!care() && b0.done ? go('See receipt', 'btn') : ''}${p && pid() !== p.id ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${!v.iso && !care() && page()[0] !== 'appointments' ? `<button class="btn" data-spot="${id}">See in calendar</button>` : ''}</div></div>
+      <div class="pfoot">${web ? `<button class="btn main big" id="on-yes" data-webyes="${id}">Confirm and copy message</button><div class="mini">${move}</div>` : `${first}${rest ? `<div class="mini">${rest}</div>` : ''}`}${canCancel ? many ? `<div class="mini"><button class="btn drop" data-cancel="${id}">Cancel only this one</button>${left.length ? `<button class="btn drop" data-cancel="${id} all">Cancel all ${toDo(v).filter(x => x.status !== 'now').length}</button>` : ''}</div>` : `<button class="btn drop big" data-cancel="${id}">Cancel appointment</button>` : ''}${web || first || rest ? '' : '<button class="btn big" data-do="close">Close</button>'}</div></div>`;
     show(true);
   };
   const after1 = (said, id, go) => { state.fresh = id; $('panel').close(); draw(); state.fresh = null; $('h1').focus({ preventScroll: true }); toast(said, go); };
   const setStatus = (id, to, then) => {
-    const v = visit(id); before = JSON.stringify(state);
-    if (to === 'unbilled' && (!v.price || D().bills[id]?.done)) to = 'done';
-    v.status = to; if (to !== 'unsure' && v.online && !byName(v.patient)) addPerson({ name: v.patient, phone: v.phone, source: 'Booked online' });
-    if (to === 'unbilled') v.pay = 'Ready for checkout';
-    if (to === 'done' && v.pack) v.pay = 'Used one package session';
-    const owes = to === 'unbilled';
-    if (owes && care()) state.news = id;
-    if (owes && then) { const was = before; next = () => { toast(`${v.patient}: treatment finished.`); before = was; }; location.hash = `checkout/${id}`; return; }
-    after1(`${v.patient}: ${{ here: 'arrived', now: 'treatment started', unbilled: care() ? 'treatment finished. The front desk takes the payment' : 'treatment finished, ready to pay', done: v.pack ? 'treatment finished, one package session used' : 'treatment finished', noshow: 'marked as no-show', booked: 'confirmed' }[to]}.`, id, owes && !care() ? `checkout/${id}` : '');
+    const v = visit(id), all = partsOf(v); before = JSON.stringify(state);
+    // Coming, confirming and staying away are about the person, so they count for every treatment of the visit
+    if (['here', 'booked', 'noshow'].includes(to)) all.forEach(x => { if (x !== v && MOVES.includes(x.status)) x.status = to; });
+    if (to === 'now') { all.filter(x => x !== v && x.status === 'now').forEach(stopped); v.began = NOW; v.real = Date.now(); delete v.took; }
+    v.status = to; if (to !== 'unsure' && v.online && !byName(v.patient)) addPerson({ name: v.patient, phone: v.phone, source: v.from });
+    if (to === 'unbilled') { stopped(v); to = v.status; }
+    const next1 = toDo(v)[0], owes = !next1 && all.some(x => x.status === 'unbilled'), over = ['unbilled', 'done'].includes(to);
+    if (over && owes && care()) state.news = id;
+    if (owes && over && then) { const was = before; next = () => { toast(`${v.patient}: treatment finished.`); before = was; }; location.hash = `checkout/${bill(id).id}`; return; }
+    after1(over && next1 ? `${v.patient}: ${v.service} finished. Next is ${staff(next1.who).short}, ${next1.service}.` : `${v.patient}: ${{ here: 'arrived', now: 'treatment started', unbilled: care() ? 'treatment finished. The front desk takes the payment' : 'treatment finished, ready to pay', done: v.pack ? 'treatment finished, one package session used' : 'treatment finished', noshow: 'marked as no-show', booked: 'confirmed' }[to]}.`, id, over && owes && !care() ? `checkout/${bill(id).id}` : '');
   };
   const takeOut = id => { const i = dayOf(id), l = dayVisits(i); return l.splice(l.findIndex(v => v.id === id), 1)[0]; };
-  const cancelVisit = id => {
+  const cancelVisit = (id, whole) => {
     before = JSON.stringify(state);
-    const i = dayOf(id), v = takeOut(id);
-    D().cancelled.push({ ...v, day: i });
-    D().tasks = D().tasks.filter(t => !(t.visit === id && t.kind === 'discount'));
-    after1(`Cancelled ${v.patient}, ${clock(v.t)}. The time is free again.`);
+    const i = dayOf(id), v = visit(id), all = partsOf(v), gone = whole ? all.filter(x => ['booked', 'unsure', 'here'].includes(x.status)) : [v];
+    if (all.length === gone.length) D().tasks = D().tasks.filter(t => !(t.visit === (v.group || id) && t.kind === 'discount'));
+    splitOff(gone); gone.forEach(x => D().cancelled.push({ ...takeOut(x.id), day: i }));
+    after1(gone.length > 1 ? `Cancelled ${v.patient}, ${gone.length} treatments. The times are free again.` : `Cancelled ${v.patient}, ${clock(v.t)}. The time is free again.`);
+  };
+  // Puts a booking in another place: another time, another person or another day
+  const putAt = (v, day, { t, who, room }) => {
+    v.moved = `From ${dayOf(v.id) ? DATES[dayOf(v.id)].full : 'today'}, ${clock(v.t)}`; takeOut(v.id); Object.assign(v, { t, who, room });
+    if (v.status === 'noshow' || day && v.status === 'here') v.status = 'booked';
+    if (v.pay === 'Nothing to pay') v.pay = 'To pay on the day';
+    if (v.pack) { const k = packFor(v.patient, sidOf(v), day); v.pack = k?.id || ''; v.price = k ? 0 : serviceOf(v).price; v.pay = k ? 'Uses one package session' : 'To pay on the day'; }
+    delete D().reminded[v.id]; dayVisits(day).push(v); // a message already sent has the old time in it
   };
 
   /* ---------- Appointments page ---------- */
   const viewNow = () => state.view || (matchMedia('(max-width:760px)').matches ? 'list' : 'cal');
   const kind = v => v.service;
-  const extra = v => ({ unbilled: partPaid(v) ? 'Part paid' : 'Not paid', now: 'In treatment', here: 'Waiting', unsure: 'Not confirmed', noshow: 'No-show' })[v.status];
+  const extra = v => ({ unbilled: waits(v) ? 'Finished' : partPaid(v) ? 'Part paid' : 'Not paid', now: 'In treatment', here: 'Waiting', unsure: 'Not confirmed', noshow: 'No-show' })[v.status];
   const block = v => {
-    const label = `${clock(v.t)}, ${v.patient}, ${v.service}, ${STATUS[v.status][0]}`, gone = Math.max(0, Math.min(100, (NOW - v.t) / v.len * 100));
-    return `<button class="slot s-${v.status} ${state.fresh === v.id ? 'fresh' : ''} ${onlyNow() && kindOf(v) !== onlyNow() ? 'dim' : ''}" data-visit="${v.id}" style="--t:${pct(v.t)};--l:${v.len / 7.2};--p:${gone}%" aria-label="${esc(label)}" title="${esc(label)}"><b>${esc(v.patient)}</b><small>${extra(v) ? `${extra(v)}, ${esc(kind(v))}` : esc(kind(v))}</small></button>`;
+    const label = `${clock(v.t)}, ${v.patient}, ${v.service}, ${v.group ? `treatment ${nth(v)}, ` : ''}${look(v)[0]}`, gone = Math.max(0, Math.min(100, (NOW - (v.began ?? v.t)) / v.len * 100)), say = [extra(v), v.group && nth(v), esc(kind(v))].filter(Boolean).join(', ');
+    return `<button class="slot s-${stand(v)} ${mayDrag(v) ? 'grabs' : ''} ${v.len < 40 ? 'tiny' : ''} ${state.fresh === v.id ? 'fresh' : ''} ${onlyNow() && kindOf(v) !== onlyNow() ? 'dim' : ''}" data-visit="${v.id}" style="--t:${pct(v.t)};--l:${v.len / 7.2};--p:${gone}%" aria-label="${esc(label)}" title="${esc(label)}"><b>${esc(v.patient)}</b><small>${say}</small></button>`;
   };
   const calendar = () => {
-    const i = state.date, list = dayVisits(i), g = ghost();
+    const i = state.date, list = dayVisits(i), gs = ghosts();
     let axis = ''; for (let h = 10; h <= 22; h++) if (i || Math.abs(h * 60 - NOW) > 18) axis += `<span style="top:${pct(h * 60)}%">${(h + 11) % 12 + 1} ${h < 12 ? 'AM' : 'PM'}</span>`;
     return `<div class="calwrap"><section class="cal" id="cal" tabindex="0" aria-label="Calendar for ${DATES[i].full}"><div class="chead"><span></span>${STAFF.map(s => `<div><b>${s.short}</b><small>${s.role}</small></div>`).join('')}</div>
-      <div class="cbody"><div class="axis" aria-hidden="true">${axis}</div>${STAFF.map(s => `<div class="col${i < 0 ? ' over' : ''}" data-col="${s.id}" style="--gone:${i < 0 ? 100 : i ? 0 : pct(NOW)}%">${list.filter(v => v.who === s.id).sort((a, b) => a.t - b.t).map(block).join('')}${g && g.who === s.id ? `<div class="ghost" style="--t:${pct(g.t)};--l:${g.len / 7.2}">${clock(g.t)}<br>${esc(g.name)}</div>` : ''}<div class="hint" hidden></div></div>`).join('')}${i ? '' : `<div class="cnow" aria-hidden="true" style="--at:${at01()}"><span>${clock(NOW)}</span></div>`}</div></section>${i ? '' : `<button class="btn" id="tonow" data-do="tonow" hidden>${icon('clock')}Back to now</button>`}</div>`;
+      <div class="cbody"><div class="axis" aria-hidden="true">${axis}</div>${STAFF.map(s => `<div class="col${i < 0 ? ' over' : ''}" data-col="${s.id}" style="--gone:${i < 0 ? 100 : i ? 0 : pct(NOW)}%">${list.filter(v => v.who === s.id).sort((a, b) => a.t - b.t).map(block).join('')}${gs.filter(g => g.who === s.id).map(g => `<div class="ghost" style="--t:${pct(g.t)};--l:${g.len / 7.2}">${clock(g.t)}<br>${esc(g.name)}</div>`).join('')}<div class="hint" hidden></div></div>`).join('')}${i ? '' : `<div class="cnow" aria-hidden="true" style="--at:${at01()}"><span>${clock(NOW)}</span></div>`}</div></section>${i ? '' : `<button class="btn" id="tonow" data-do="tonow" hidden>${icon('clock')}Back to now</button>`}</div>`;
   };
-  const row = v => `<li class="${['done', 'noshow'].includes(v.status) ? 'past' : ''}"><button class="line" data-visit="${v.id}"><time>${clock(v.t)}</time><span class="what"><strong>${esc(v.patient)}</strong><small>${esc(v.service)}, ${staff(v.who).short}</small></span>${v.status === 'booked' ? '' : `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>`}</button></li>`;
+  const row = v => `<li class="${['done', 'noshow'].includes(v.status) ? 'past' : ''}"><button class="line" data-visit="${v.id}"><time>${clock(v.t)}</time><span class="what"><strong>${esc(v.patient)}</strong><small>${esc(v.service)}, ${staff(v.who).short}${v.group ? ` (${nth(v)})` : ''}</small></span>${v.status === 'booked' ? '' : `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>`}</button></li>`;
   const dayList = () => {
     const pick = onlyNow(), all = dayVisits(state.date).filter(v => !pick || kindOf(v) === pick).sort((a, b) => a.t - b.t), parts = [['Morning', 0, 720], ['Afternoon', 720, 1080], ['Evening', 1080, 1440]];
     // Today opens on what is still to come. Finished visits fold away above it.
@@ -407,7 +443,7 @@
     return `<section class="card daylist">${parts.map(([n, a, b]) => { const l = all.filter(v => v.t >= a && v.t < b); return l.length ? `<h2>${n}</h2><ul class="lines">${l.map(row).join('')}</ul>` : ''; }).join('') || `<div class="clear"><div><h3>No appointments yet</h3><p>${state.date < 0 ? 'Nobody was booked on this day.' : 'Press New appointment to book the first one.'}</p></div></div>`}</section>`;
   };
   const QUICK = SERVICES.filter(s => ['visit', 'basic', 'd-lip', 'exilift'].includes(s.id)); // one short treatment for each kind of room, person and machine is enough to know
-  const isFull = i => !DATES[i].shut && !QUICK.some(s => near(i, NOW, s, 'any').length);
+  const isFull = i => !DATES[i].shut && !QUICK.some(s => near(i, NOW, [{ sid: s.id, who: 'any' }]).length);
   // One month on a small wall calendar. Used to jump to a date and to choose the day of a booking.
   const month = (sel, key) => {
     const rep7 = key === 'rep', list = [...new Set(SPAN.filter(i => !rep7 || i <= 0).map(i => DATES[i].iso.slice(0, 7)))], m = list.includes(mon) ? mon : DATES[sel].iso.slice(0, 7), at = list.indexOf(m), days = SPAN.filter(i => DATES[i].iso.startsWith(m)), first = new Date(m + '-01'), size = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate(), book = key === 'bkday';
@@ -421,7 +457,7 @@
   };
   // Where visits stand, as one small button. Choosing a line highlights those visits.
   const KINDS = { done: ['Done', 'g'], now: ['In treatment', 'b'], here: ['Waiting', 'o'], unbilled: ['Not paid', 'r'], ahead: ['Coming up', 'w'], booked: ['Confirmed', 'w'], unsure: ['Not confirmed', 'u'], noshow: ['No-show', 'x'] };
-  const kindOf = v => !state.date && ['booked', 'unsure'].includes(v.status) ? 'ahead' : v.status;
+  const kindOf = v => !state.date && ['booked', 'unsure'].includes(v.status) ? 'ahead' : stand(v);
   const onlyNow = () => state.only && dayVisits(state.date).some(v => kindOf(v) === state.only) ? state.only : '';
   const counter = l => {
     if (!l.length) return DATES[state.date].shut ? '' : `<span class="lab none">${state.date < 0 ? 'Nobody was booked' : 'Nothing booked yet'}</span>`;
@@ -463,7 +499,7 @@
     const r = $('reach'); if (r) r.scrollLeft = old.reach ?? r.scrollWidth * at01() - r.clientWidth * .3;
     if (!$('cal')) return;
     if (old.date === state.date) $('cal').scrollTop = old.top; else if (!state.date) toNow(); else { const l = dayVisits(state.date); $('cal').scrollTop = l.length ? seen().y(Math.min(...l.map(v => v.t)) - 20) : 0; }
-    const g = ghost(), f = state.fresh && visit(state.fresh); if (f) peek(f.t, f.len); else if (g) peek(g.t, g.len);
+    const g = ghosts()[0], f = state.fresh && visit(state.fresh); if (f) peek(f.t, f.len); else if (g) peek(g.t, g.len);
     $('cal').addEventListener('scroll', nowSeen, { passive: true }); nowSeen();
   };
 
@@ -471,51 +507,72 @@
   const service = id => SERVICES.find(s => s.id === id);
   // ₱1,999, from ₱1,699 when it depends on the size, or ₱219 per piece
   const costs = s => `${s.from ? 'from ' : ''}₱${plain(s.price)}${s.per ? ` per ${s.per}` : ''}`;
-  const clash = (i, t, s, who, skip, name) => {
+  const clash = (i, t, s, who, skip = [], name) => {
     if (i < 0) return 'That day has already passed.';
     if (DATES[i].shut) return `The clinic is closed for ${DATES[i].shut}.`;
     if (!i && t < NOW) return 'That time has already passed.';
     if (t < OPEN || t + s.len > CLOSE) return `This takes ${s.len} minutes and the clinic closes at ${clock(CLOSE)}.`;
-    const same = dayVisits(i).filter(v => v.id !== skip && v.status !== 'noshow' && v.t < t + s.len && v.t + v.len > t);
+    const all = dayVisits(i).filter(v => !skip.includes(v.id) && v.status !== 'noshow'), same = all.filter(v => v.t < t + s.len && v.t + v.len > t);
     const his = same.find(v => v.who === who); if (his) return `${staff(who).short} is booked with ${his.patient} from ${clock(his.t)} to ${clock(his.t + his.len)}.`;
     const busy1 = s.machine && same.find(v => serviceOf(v)?.machine === s.machine); if (busy1) return `The ${s.machine} is being used by ${staff(busy1.who).short} from ${clock(busy1.t)} to ${clock(busy1.t + busy1.len)}.`;
     const twice = name && same.find(v => v.patient === name); if (twice) return `${name} is already booked with ${staff(twice.who).short} from ${clock(twice.t)} to ${clock(twice.t + twice.len)}.`;
+    // Time to clean up and prepare between two patients. The same patient may stay for the next treatment.
+    const tight = all.find(v => v.who === who && v.patient !== name && v.t < t + s.len + GAP && v.t + v.len + GAP > t);
+    if (tight) return tight.t < t ? `${staff(who).short} needs ${GAP} minutes after ${tight.patient}, who finishes at ${clock(tight.t + tight.len)}.` : `${staff(who).short} needs ${GAP} minutes before ${tight.patient}, who starts at ${clock(tight.t)}.`;
     if (!roomAt(i, t, s, skip)) return 'All the rooms are taken at that time.';
     return '';
   };
-  const roomAt = (i, t, s, skip) => {
-    const used = dayVisits(i).filter(v => v.id !== skip && v.status !== 'noshow' && v.t < t + s.len && v.t + v.len > t).map(v => v.room);
-    return (inDoctors(s) ? ['Doctor’s room'] : ['Room 1', 'Room 2', 'Room 3']).find(r => !used.includes(r));
+  // The room they are already in comes first, then one that is empty a little before and after, then any free one
+  const roomAt = (i, t, s, skip = [], stay) => {
+    const used = extra => dayVisits(i).filter(v => !skip.includes(v.id) && v.status !== 'noshow' && v.t < t + s.len + extra && v.t + v.len + extra > t).map(v => v.room);
+    const l = inDoctors(s) ? ['Doctor’s room'] : ['Room 1', 'Room 2', 'Room 3'], now = used(0), calm1 = used(GAP);
+    return l.includes(stay) && !now.includes(stay) ? stay : l.find(r => !calm1.includes(r)) || l.find(r => !now.includes(r));
   };
-  // Nearest free time before and after, for each person who can do this service
-  const near = (i, t, s, who, skip, name) => {
-    const found = [], add = (x, w) => { if (x !== undefined && !found.some(f => f.t === x && (f.who === w || who === 'any'))) found.push({ t: x, who: w, far: Math.abs(x - t) + (who !== 'any' && w !== who ? 5 : 0) }); };
+  // One treatment, or several directly after each other. Says who does each one and where, or why it does not work.
+  const lineUp = (i, t, items, skip, name) => {
+    const list = []; let at1 = t;
+    for (const x of items) {
+      const s = service(x.sid), last = list.at(-1), able = x.who !== 'any' ? [x.who] : last && s.who.includes(last.who) ? [last.who, ...s.who.filter(w => w !== last.who)] : s.who, who = able.find(w => !clash(i, at1, s, w, skip, name));
+      if (!who) { const why = new Set(able.map(w => clash(i, at1, s, w, skip, name))), text = why.size === 1 ? [...why][0] : `Nobody who does this is free at ${clock(at1)}.`; return { why: items.length > 1 ? `${s.name} at ${clock(at1)}: ${text}` : text }; }
+      list.push({ t: at1, who, room: roomAt(i, at1, s, skip, last?.room), s }); at1 += s.len;
+    }
+    return { list, who: list[0].who, room: list[0].room, end: at1 };
+  };
+  // Nearest free time before and after, for each person who can do the first treatment
+  const near = (i, t, items, skip, name) => {
+    const found = [], [x0, ...rest] = items, add = (x, w) => { if (x !== undefined && !found.some(f => f.t === x && (f.who === w || x0.who === 'any'))) found.push({ t: x, who: w, far: Math.abs(x - t) + (x0.who !== 'any' && w !== x0.who ? 5 : 0) }); };
     const steps = []; for (let x = OPEN; x < CLOSE; x += 15) steps.push(x);
-    for (const w of s.who) {
-      const free = steps.filter(x => !clash(i, x, s, w, skip, name));
+    for (const w of service(x0.sid).who) {
+      const free = steps.filter(x => lineUp(i, x, [{ ...x0, who: w }, ...rest], skip, name).list);
       add(free.filter(x => x <= t).pop(), w); add(free.find(x => x >= t), w);
     }
     return found.sort((a, b) => a.far - b.far).slice(0, 3);
   };
-  const soon3 = s => {
-    const out = [], able = bk.who === 'any' ? s.who : [bk.who];
-    for (let t = OPEN; t < CLOSE && out.length < 3; t += 15) { const who = able.find(w => !clash(bk.day, t, s, w, bk.id, bk.name)); if (who && !(out.length && t - out.at(-1).t < 60)) out.push({ t, who }); }
+  // What is in the booking form now
+  const items = () => bk.sid ? [{ sid: bk.sid, who: bk.who }, ...bk.more] : [];
+  const soon3 = () => {
+    const out = [];
+    for (let t = OPEN; t < CLOSE && out.length < 3; t += 15) { const f = lineUp(bk.day, t, items(), bk.ids, bk.name); if (f.list && !(out.length && t - out.at(-1).t < 60)) out.push({ t, who: f.who }); }
     return out;
   };
   const verdict = () => {
-    const s = service(bk.sid); if (!s) return null;
-    if (bk.t == null) return { idle: 'First free times', other: soon3(s) };
-    const able = bk.who === 'any' ? s.who : [bk.who], who = able.find(w => !clash(bk.day, bk.t, s, w, bk.id, bk.name));
-    if (who) return { who, room: roomAt(bk.day, bk.t, s, bk.id) };
-    const why = able.map(w => clash(bk.day, bk.t, s, w, bk.id, bk.name));
-    return { why: new Set(why).size === 1 ? why[0] : `Nobody who does this is free at ${clock(bk.t)}.`, other: near(bk.day, bk.t, s, bk.who, bk.id, bk.name) };
+    const l = items(); if (!l.length) return null;
+    if (bk.t == null) return { idle: 'First free times', other: soon3() };
+    const f = lineUp(bk.day, bk.t, l, bk.ids, bk.name);
+    return f.list ? f : { ...f, other: near(bk.day, bk.t, l, bk.ids, bk.name) };
   };
-  const ghost = () => { if (!bk || bk.mode === 'walkin' || bk.day !== state.date || bk.t == null) return null; const s = service(bk.sid), a = s && verdict(); return s ? a.who && { who: a.who, t: bk.t, len: s.len, name: bk.name || 'New appointment' } : bk.who !== 'any' && { who: bk.who, t: bk.t, len: 60, name: bk.name || 'New appointment' }; };
-  const nextDay = () => { const s = service(bk.sid); for (let i = bk.day + 1; DATES[i]; i++) { const f = near(i, bk.t ?? OPEN, s, bk.who, bk.id, bk.name)[0]; if (f) return { ...f, day: i }; } };
+  const ghosts = () => {
+    if (!bk || bk.day !== state.date || bk.t == null) return []; const name = bk.name || 'New appointment';
+    if (!bk.sid) return bk.who !== 'any' ? [{ who: bk.who, t: bk.t, len: 60, name }] : [];
+    return (verdict().list || []).map(x => ({ who: x.who, t: x.t, len: x.s.len, name }));
+  };
+  const nextDay = () => { for (let i = bk.day + 1; DATES[i]; i++) { const f = near(i, bk.t ?? OPEN, items(), bk.ids, bk.name)[0]; if (f) return { ...f, day: i }; } };
   const offer = (o, day) => `<button type="button" class="btn" data-slot="${day} ${o.t} ${o.who}">${day !== bk.day ? `${DATES[day].full}, ` : ''}${clock(o.t)}<span>${staff(o.who).short}</span></button>`;
   const answer = () => {
     const a = verdict(); if (!a) return '';
-    if (a.who) return `<div class="answer"><p>${icon('check')}<span>${clock(bk.t)} is free with ${staff(a.who).short}, in ${a.room.replace('Doctor', 'the doctor')}.</span></p></div>`;
+    const where = r => r.replace('Doctor', 'the doctor');
+    if (a.list?.length > 1) return `<div class="answer"><p>${icon('check')}<span>Free from ${clock(bk.t)} to ${clock(a.end)}.</span></p><ol class="plan1">${a.list.map(x => `<li><time>${clock(x.t)}</time><span><b>${x.s.name}</b><small>${staff(x.who).short}, ${where(x.room)}</small></span></li>`).join('')}</ol></div>`;
+    if (a.list) return `<div class="answer"><p>${icon('check')}<span>${clock(bk.t)} is free with ${staff(a.who).short}, in ${where(a.room)}.</span></p></div>`;
     const far = !a.other.length && nextDay();
     return `<div class="answer ${a.why ? 'no' : 'idle'}"><p>${a.why ? icon('triangle-alert') : ''}<span>${a.why ? `${esc(a.why)}${a.other.length ? ' Free instead:' : ''}` : a.other.length ? a.idle : DATES[bk.day].shut ? 'The clinic is closed that day.' : 'No free time left that day.'}</span></p>${a.other.map(o => offer(o, bk.day)).join('')}${far ? offer(far, far.day) : ''}</div>`;
   };
@@ -523,7 +580,6 @@
   /* ---------- Booking, walk-ins and moving ---------- */
   const matches = () => { const q = bk.name.trim().toLowerCase(); return q.length < 2 ? [] : seek(q).slice(0, 3); };
   const found = () => { const m = matches(); return m.length ? `<ul class="found">${m.map(p => `<li><button type="button" data-known="${p.id}"><b>${esc(p.name)}</b><small>${p.phone}. ${esc(lastSeen(p))}</small></button></li>`).join('')}</ul>` : ''; };
-  const soonest = s => s.who.map(w => { let t = NOW; while (t < CLOSE && clash(0, t, s, w, null, bk.name)) t += 5; return { w, t }; }).filter(x => x.t < CLOSE).sort((a, b) => a.t - b.t);
   // About 90 treatments: what this patient usually has comes first, then the groups of the menu. Typing searches all of them.
   const treat = (s, id = '') => `<li><button type="button"${id ? ` id="${id}"` : ''} data-treat="${s.id}"><b>${s.name}</b><small>${s.gift ? `${s.len} min, free session` : `${s.len} min, ${costs(s)}`}${s.info ? `. ${s.info}` : ''}</small></button></li>`;
   const usual = () => {
@@ -545,23 +601,35 @@
   document.addEventListener('click', e => {
     const c = bk && e.target.closest?.('#bk-pick [data-cat]'), x = bk && e.target.closest?.('#bk-pick [data-treat]');
     if (c) { bk.cat = c.dataset.cat; bk.find = ''; $('bk-service').value = ''; $('bk-list').innerHTML = treatments(); $('bk-list').querySelector('button').focus({ preventScroll: true }); $('bk-pick').scrollIntoView({ block: 'nearest', behavior: quiet() ? 'instant' : 'smooth' }); }
-    if (x) { bk.find = ''; bk.cat = ''; setBook({ sid: x.dataset.treat }, 'bk-service'); }
+    if (x) { bk.find = ''; bk.cat = ''; choose(x.dataset.treat); }
   });
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'bk-service' && e.target.matches('input')) { e.preventDefault(); if (e.target.value.trim()) $('bk-list').querySelector('[data-treat]')?.click(); } });
+  // Choosing a treatment fills the place that is open: the first one, a changed one, or one more
+  const choose = sid => {
+    const k = bk.pick ?? 0, l = items();
+    if (l.some((x, j) => x.sid === sid && j !== k)) { bk.err = 'twice'; return drawBook('bk-service'); }
+    const x = { sid, who: l[k] ? l[k].who : bk.sid ? 'any' : bk.who }; bk.pick = null;
+    setBook(k ? { more: Object.assign([...bk.more], { [k - 1]: x }) } : x, k ? 'bk-add' : 'bk-service');
+    document.querySelector('#panel .answer')?.scrollIntoView({ block: 'nearest', behavior: quiet() ? 'instant' : 'smooth' }); // the free times are what comes next
+  };
+  // Somebody who walked in and starts within half an hour is already here
+  const arrives = () => bk.from === 'Walk-in' && !bk.day && bk.t != null && bk.t - NOW <= 30 && bk.mode === 'new';
   const drawBook = focusId => {
-    const s = service(bk.sid), walk = bk.mode === 'walkin', move = bk.mode === 'move', bad = k => bk.err === k ? ' aria-invalid="true" aria-describedby="bk-err"' : '', err = (k, text) => bk.err === k ? `<p class="err" id="bk-err" role="alert">${text}</p>` : '';
-    const quick = walk && s ? soonest(s) : []; if (walk && s && !quick.some(q => q.w === bk.who)) bk.who = quick[0]?.w;
-    const a = !walk && s ? verdict() : null, times = []; for (let t = OPEN; t < CLOSE - 30; t += 15) if (bk.day || t >= NOW) times.push(t);
-    const go = walk ? 'Add walk-in' : a?.who ? `${move ? 'Move to' : 'Book'} ${bk.day !== 0 || move ? `${DATES[bk.day].wd} ${DATES[bk.day].n}, ` : ''}${clock(bk.t)} with ${staff(a.who).short}` : move ? 'Move appointment' : 'Book appointment';
-    const keep = $('panel').scrollTop;
-    $('panel').innerHTML = `<form class="panel" id="book" novalidate autocomplete="off">${panelHead(move ? `Move ${esc(bk.name)}` : 'New appointment')}<div class="pbody">
-      ${move ? `<p>${esc(s.name)}, now on ${dayOf(bk.id) ? DATES[dayOf(bk.id)].full : 'today'} at ${clock(visit(bk.id).t)}.</p>` : `<fieldset class="field"><legend class="sr">When are they coming?</legend><div class="modes">${[['new', 'calendar-plus', 'Book a time', 'Calling or messaging'], ['walkin', 'footprints', 'Here now', 'Walk-in, next free time']].map(([m, ic, n, x]) => `<label><input type="radio" name="mode" id="m-${m}" value="${m}"${(m === 'walkin') === walk ? ' checked' : ''}><span>${icon(ic)}<b>${n}</b><small>${x}</small></span></label>`).join('')}</div></fieldset>
-      <div class="field">${bk.known ? `<label>Patient</label><div class="chosen"><div><b>${esc(bk.name)}</b><small>${esc(bk.phone)}</small></div><button type="button" class="btn plain" data-do="change">Change</button></div>` : `<label for="bk-name">Patient’s name or mobile number</label><input type="text" id="bk-name" value="${esc(bk.name)}"${bad('name')}>${err('name', 'Enter the patient’s name.')}<div id="bk-found">${found()}</div>`}</div>
-      <div class="field" id="bk-new"${bk.known || bk.name.trim().length < 2 ? ' hidden' : ''}><label for="bk-phone">Mobile number <span>(new patient)</span></label><input type="tel" id="bk-phone" value="${esc(bk.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number with 11 digits.')}${bk.err === 'twin' ? `<div class="answer no" role="alert"><p>${icon('triangle-alert')}<span>This number belongs to ${esc(twin('', bk.phone).name)}.</span></p><button type="button" class="btn" data-known="${twin('', bk.phone).id}">Use ${esc(twin('', bk.phone).name)}</button></div>` : ''}</div>
-      <div class="field" id="bk-pick">${s ? `<label>Treatment</label><div class="chosen"><div><b>${s.name}</b><small>${s.gift ? `${s.len} min` : `${s.len} min, ${costs(s)}`}</small></div><button type="button" class="btn plain" id="bk-service" data-do="retreat">Change</button></div>` : `<label for="bk-service">Treatment</label><div class="search">${icon('search')}<input type="text" id="bk-service" value="${esc(bk.find || '')}" placeholder="Search the menu" autocomplete="off"${bad('service')}></div>`}${err('service', 'Choose a treatment.')}${s ? '' : `<div id="bk-list">${treatments()}</div>`}${s?.med ? `<p class="uses first1">${icon('stethoscope')}Needs the doctor’s assessment and a signed consent first.</p>` : ''}${s && packFor(bk.name, bk.sid, bk.day) ? `<p class="uses">${icon('package')}Uses one session of the ${esc(packFor(bk.name, bk.sid, bk.day).title)}. Nothing to pay.</p>` : ''}</div>`}
-      ${walk ? s ? `<fieldset class="field"><legend>Who can take them</legend><div class="picks tall">${quick.map(q => `<label><input type="radio" name="who" id="w-${q.w}" value="${q.w}"${q.w === bk.who ? ' checked' : ''}><span>${staff(q.w).short}<small>${q.t === NOW ? 'Free now' : `Free at ${clock(q.t)}`}</small></span></label>`).join('') || '<p>Nobody is free for this today.</p>'}</div></fieldset>` : '' : `<div class="two field"><div><label for="bk-day">Day</label><button type="button" class="pickd" id="bk-day" data-pop="bkday" aria-expanded="${pop === 'bkday'}">${bk.day ? `${DATES[bk.day].wd} ${date(DATES[bk.day].iso).replace(/ \d{4}$/, '')}` : 'Today'}${icon('chevron-down')}</button></div><div><label for="bk-time">Time</label><select id="bk-time"${bad('time')}><option value="">Choose</option>${times.map(t => `<option value="${t}"${t === bk.t ? ' selected' : ''}>${clock(t)}</option>`).join('')}</select></div>${pop === 'bkday' ? `<div class="inmonth">${month(bk.day, 'bkday')}</div>` : ''}</div>${err('time', a?.why ? 'That time is taken. Pick one of the free times.' : 'Choose a time.')}
-      ${s && s.who.length > 1 ? `<fieldset class="field"><legend>With</legend><div class="picks">${['any', ...s.who].map(w => `<label><input type="radio" name="who" id="w-${w}" value="${w}"${w === bk.who ? ' checked' : ''}><span>${w === 'any' ? 'Anyone free' : staff(w).short}</span></label>`).join('')}</div></fieldset>` : ''}<div class="field" aria-live="polite">${answer()}</div>`}
-      ${move ? '' : `<label for="bk-note">Note <span>(optional)</span></label><textarea id="bk-note">${esc(bk.note)}</textarea>`}</div>
+    const move = bk.mode === 'move', join = bk.mode === 'join', fixed = move || join, bad = k => bk.err === k ? ' aria-invalid="true" aria-describedby="bk-err"' : '', err = (k, text) => bk.err === k ? `<p class="err" id="bk-err" role="alert">${text}</p>` : '';
+    const l = items(), few = l.length > 1, a = verdict(), times = []; for (let t = OPEN; t < CLOSE - 15; t += 15) if (bk.day || t >= NOW) times.push(t); if (bk.t != null && !times.includes(bk.t)) times.push(bk.t); times.sort((x, y) => x - y);
+    const go = a?.list ? arrives() ? `Book and check in, ${clock(bk.t)}` : `${move ? 'Move to' : 'Book'} ${few && !move ? `${l.length} treatments, ` : ''}${bk.day !== 0 || move ? `${DATES[bk.day].wd} ${DATES[bk.day].n}, ` : ''}${clock(bk.t)}${few ? '' : ` with ${staff(a.who).short}`}` : move ? 'Move appointment' : join ? 'Add treatment' : 'Book appointment';
+    const keep = $('panel').scrollTop, picking = !l.length || bk.pick != null, at = !l.length ? 0 : bk.pick;
+    const picker = `<label for="bk-service">${at ? 'One more treatment' : 'Treatment'}</label><div class="search">${icon('search')}<input type="text" id="bk-service" value="${esc(bk.find || '')}" placeholder="Search the menu" autocomplete="off"${bad('service')}${bad('twice')}></div>${err('service', 'Choose a treatment.')}${err('twice', 'This treatment is already in the visit.')}<div id="bk-list">${treatments()}</div>${l.length ? '<button type="button" class="btn plain" data-do="nopick">Never mind</button>' : ''}`;
+    const card = (x, k) => { const s = service(x.sid), pk = packFor(bk.name, x.sid, bk.day), id = few || picking ? `bk-ch${k}` : 'bk-service'; return `<div class="chosen"><div><b>${s.name}</b><small>${s.gift ? `${s.len} min` : `${s.len} min, ${costs(s)}`}</small></div><button type="button" class="btn plain" id="${id}" data-retreat="${k}">Change</button>${few ? `<button type="button" class="icon" id="bk-rm${k}" data-untreat="${k}" aria-label="Remove ${esc(s.name)}">${icon('x')}</button>` : ''}</div>${s.med ? `<p class="uses first1">${icon('stethoscope')}Needs the doctor’s assessment and a signed consent first.</p>` : ''}${pk ? `<p class="uses">${icon('package')}Uses one session of the ${esc(pk.title)}. Nothing to pay.</p>` : ''}`; };
+    const who = (x, k) => { const s = service(x.sid), n = k || ''; return s.who.length > 1 ? `<fieldset class="field"><legend>With${few ? ` <span>(${s.name})</span>` : ''}</legend><div class="picks">${['any', ...s.who].map(w => `<label><input type="radio" name="who${n}" id="w${n}-${w}" value="${w}"${w === x.who ? ' checked' : ''}><span>${w === 'any' ? 'Anyone free' : staff(w).short}</span></label>`).join('')}</div></fieldset>` : ''; };
+    $('panel').innerHTML = `<form class="panel" id="book" novalidate autocomplete="off">${panelHead(move ? `Move ${esc(bk.name)}` : join ? `One more for ${esc(firstOf({ patient: bk.name }))}` : 'New appointment')}<div class="pbody">
+      ${move ? `<p>${l.map(x => service(x.sid).name).join(' and ')}, now on ${dayOf(bk.id) ? DATES[dayOf(bk.id)].full : 'today'} at ${clock(visit(bk.ids[0]).t)}.</p>` : join ? '' : `<div class="field">${bk.known ? `<label>Patient</label><div class="chosen"><div><b>${esc(bk.name)}</b><small>${esc(bk.phone)}</small></div><button type="button" class="btn plain" data-do="change">Change</button></div>` : `<label for="bk-name">Patient’s name or mobile number</label><input type="text" id="bk-name" value="${esc(bk.name)}"${bad('name')}>${err('name', 'Enter the patient’s name.')}<div id="bk-found">${found()}</div>`}</div>
+      <div class="field" id="bk-new"${bk.known || bk.name.trim().length < 2 ? ' hidden' : ''}><label for="bk-phone">Mobile number <span>(new patient)</span></label><input type="tel" id="bk-phone" value="${esc(bk.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number with 11 digits.')}${bk.err === 'twin' ? `<div class="answer no" role="alert"><p>${icon('triangle-alert')}<span>This number belongs to ${esc(twin('', bk.phone).name)}.</span></p><button type="button" class="btn" data-known="${twin('', bk.phone).id}">Use ${esc(twin('', bk.phone).name)}</button></div>` : ''}</div>`}
+      ${move ? '' : `<div class="field" id="bk-pick">${l.length && !(at === 0 && picking && !few) ? `<label>Treatment${few ? 's' : ''}</label>${l.map((x, k) => picking && k === at ? '' : card(x, k)).join('')}` : ''}${picking ? picker : join ? '' : `<button type="button" class="btn plain more1" id="bk-add" data-do="addtreat">${icon('plus')}Add another treatment</button>`}</div>`}
+      <div class="two field"><div><label for="bk-day">Day</label><button type="button" class="pickd" id="bk-day" data-pop="bkday" aria-expanded="${pop === 'bkday'}"${join ? ' disabled' : ''}>${bk.day ? `${DATES[bk.day].wd} ${date(DATES[bk.day].iso).replace(/ \d{4}$/, '')}` : 'Today'}${icon('chevron-down')}</button></div><div><label for="bk-time">Time</label><select id="bk-time"${bad('time')}><option value="">Choose</option>${times.map(t => `<option value="${t}"${t === bk.t ? ' selected' : ''}>${clock(t)}</option>`).join('')}</select></div>${pop === 'bkday' ? `<div class="inmonth">${month(bk.day, 'bkday')}</div>` : ''}</div>${err('time', a?.why ? 'That time is taken. Pick one of the free times.' : 'Choose a time.')}
+      ${l.map(who).join('')}<div class="field" aria-live="polite">${answer()}</div>
+      ${fixed ? '' : `<fieldset class="field" id="bk-from"${bad('from')}><legend>How did they book?${bk.known ? ' <span>(optional)</span>' : ''}</legend><div class="picks">${SOURCES.map((x, k) => `<label><input type="radio" name="from" id="fr-${k}" value="${x}"${x === bk.from ? ' checked' : ''}><span>${x}</span></label>`).join('')}</div>${err('from', 'Tap one. It shows the owner what brings new patients.')}${arrives() ? `<p class="uses">${icon('door-open')}They are here, so this checks them in too.</p>` : ''}</fieldset>
+      <label for="bk-note">Note <span>(optional)</span></label><textarea id="bk-note">${esc(bk.note)}</textarea>`}</div>
       <div class="pfoot"><button class="btn main big" id="bk-save">${go}</button></div></form>`;
     $('panel').scrollTop = keep;
     if (focusId === 'bk-service' && !bk.err && $('bk-u0')) focusId = 'bk-u0'; // no keyboard over the list
@@ -570,45 +638,49 @@
   const openBook = b => {
     if (page()[0] !== 'appointments') { next = () => openBook(b); location.hash = 'appointments'; return; }
     resume = null; pop = '';
-    bk = { name: '', phone: '', known: false, sid: '', who: 'any', t: null, note: '', err: '', ...b };
-    if (bk.mode === 'walkin') state.date = 0; else state.date = bk.day;
+    bk = { name: '', phone: '', known: false, sid: '', who: 'any', more: [], pick: null, from: '', t: null, note: '', err: '', ...b };
+    if (bk.mode === 'move') { const l = partsOf(visit(bk.id)).filter(x => MOVES.includes(x.status)), of = x => ({ sid: sidOf(x), who: x.who }); bk.ids = l.map(x => x.id); Object.assign(bk, of(l[0]), { more: l.slice(1).map(of) }); }
+    state.date = bk.day;
     drawBook(); show(!wide()); draw();
     $(bk.mode === 'move' ? 'bk-day' : bk.known ? $('bk-u0') ? 'bk-u0' : 'bk-service' : 'bk-name').focus({ preventScroll: true });
   };
   const setBook = (change, focusId) => {
     Object.assign(bk, change, { err: '' });
-    const s = service(bk.sid);
-    if (s && bk.who !== 'any' && !s.who.includes(bk.who)) bk.who = 'any';
+    const ok = x => ({ ...x, who: x.who !== 'any' && !service(x.sid).who.includes(x.who) ? 'any' : x.who });
+    if (bk.sid) { bk.who = ok(bk).who; bk.more = bk.more.map(ok); }
     if (!bk.day && bk.t != null && bk.t < NOW) bk.t = null;
-    if (bk.mode !== 'walkin') state.date = bk.day;
+    // A walk-in without a time yet gets the first free one today
+    if ((change.from || change.sid || change.more) && bk.from === 'Walk-in' && bk.t == null && bk.sid) { const day = bk.day; bk.day = 0; const f = soon3()[0]; if (f) bk.t = f.t; else bk.day = day; }
+    state.date = bk.day;
     drawBook(focusId || document.activeElement?.id); draw();
   };
   const saveBook = () => {
-    const s = service(bk.sid), a = s && bk.mode !== 'walkin' ? verdict() : null, fail = (k, id) => { bk.err = k; drawBook(id); $(id)?.scrollIntoView({ block: 'center' }); };
-    if (!bk.name.trim()) return fail('name', 'bk-name');
-    if (bk.mode !== 'move' && !bk.known && bk.phone.replace(/\D/g, '').length !== 11) return fail('phone', 'bk-phone');
-    if (bk.mode !== 'move' && !bk.known) { if (twin('', bk.phone)) return fail('twin', 'bk-phone'); const same = byName(bk.name.trim()); if (same) { bk.known = true; bk.phone = same.phone; } }
-    if (!s) return fail('service', 'bk-service');
-    if (a && !a.who) return fail('time', 'bk-time');
-    const walk = bk.mode === 'walkin', who = walk ? bk.who : a.who, t = walk ? soonest(s).find(q => q.w === who)?.t : bk.t, day = walk ? 0 : bk.day;
-    if (t === undefined) return;
+    const l = items(), a = verdict(), fail = (k, id) => { bk.err = k; drawBook(id); $(id)?.scrollIntoView({ block: 'center' }); }, name = bk.name.trim(), fresh1 = bk.mode === 'new';
+    if (!name) return fail('name', 'bk-name');
+    if (fresh1 && !bk.known && bk.phone.replace(/\D/g, '').length !== 11) return fail('phone', 'bk-phone');
+    if (fresh1 && !bk.known) { if (twin('', bk.phone)) return fail('twin', 'bk-phone'); const same = byName(name); if (same) { bk.known = true; bk.phone = same.phone; } }
+    if (!l.length) return fail('service', 'bk-service');
+    if (!a.list) return fail('time', 'bk-time');
+    if (fresh1 && !bk.known && !bk.from) return fail('from', 'fr-0');
     before = JSON.stringify(state);
-    const room = roomAt(day, t, s, bk.id), when = `${day ? DATES[day].full : 'today'} at ${clock(t)} with ${staff(who).short}`;
-    let v, said;
+    const day = bk.day, few = l.length > 1, when = `${day ? DATES[day].full : 'today'} at ${clock(bk.t)}${few ? '' : ` with ${staff(a.who).short}`}`;
+    let said, first;
     if (bk.mode === 'move') {
-      const from = `From ${dayOf(bk.id) ? DATES[dayOf(bk.id)].full : 'today'}, ${clock(visit(bk.id).t)}`;
-      v = Object.assign(takeOut(bk.id), { t, who, room, moved: from }); if (v.status === 'noshow') v.status = 'booked';
-      if (v.pay === 'Nothing to pay') v.pay = 'To pay on the day';
-      if (v.pack) { const k = packFor(v.patient, bk.sid, day); v.pack = k?.id || ''; v.price = k ? 0 : s.price; v.pay = k ? 'Uses one package session' : 'To pay on the day'; }
-      said = `Moved ${v.patient} to ${when}.`;
+      const vs = bk.ids.map(visit); if (dayOf(vs[0].id) !== day) splitOff(vs);
+      vs.forEach((v, k) => putAt(v, day, a.list[k])); first = vs[0]; said = `Moved ${name} to ${when}.`;
     } else {
-      const k = packFor(bk.name.trim(), bk.sid, day);
-      if (!byName(bk.name.trim())) addPerson({ name: bk.name.trim(), phone: bk.phone });
-      v = { id: 'n' + (state.n = (state.n || 0) + 1), t, len: s.len, who, patient: bk.name.trim(), phone: bk.phone, service: s.name, short: s.short, price: k ? 0 : s.price, pack: k?.id || '', status: walk ? 'here' : 'booked', pay: k ? 'Uses one package session' : 'To pay on the day', note: bk.note.trim(), room };
-      said = walk ? `${v.patient} is checked in. ${staff(who).short} is ${t === NOW ? 'free now' : `free at ${clock(t)}`}.` : `Booked ${v.patient}, ${when}.`;
+      const with1 = bk.join && visit(bk.join), here = arrives() || with1 && !day && !['booked', 'unsure'].includes(with1.status);
+      if (!byName(name) && !with1) addPerson({ name, phone: bk.phone, source: bk.from });
+      const made = a.list.map(({ s, t, who, room }) => {
+        const k = packFor(name, s.id, day), v = { id: 'n' + (state.n = (state.n || 0) + 1), t, len: s.len, who, patient: name, phone: bk.phone, service: s.name, short: s.short, price: k ? 0 : s.price, pack: k?.id || '', status: here ? 'here' : with1 ? with1.status : 'booked', pay: k ? 'Uses one package session' : 'To pay on the day', note: bk.note.trim(), from: with1 ? with1.from : bk.from, room };
+        dayVisits(day).push(v); return v;
+      });
+      first = made[0];
+      if (with1) { with1.group ||= with1.id; first.group = with1.group; } else if (few) made.forEach(v => { v.group = first.id; });
+      said = with1 ? `Added ${first.service} for ${name}, ${clock(first.t)} with ${staff(first.who).short}.` : here ? `${name} is booked and checked in, ${clock(first.t)} with ${staff(first.who).short}.` : `Booked ${name}${few ? `, ${made.length} treatments` : ''}, ${when}.`;
     }
-    dayVisits(day).push(v); state.date = day; bk = null;
-    after1(said, v.id);
+    state.date = day; bk = null;
+    after1(said, first.id);
   };
   document.addEventListener('input', e => {
     if (!bk) return;
@@ -621,24 +693,85 @@
   document.addEventListener('change', e => {
     if (!bk) return;
     const { id, value, name } = e.target;
-    if (name === 'mode') setBook({ mode: value, who: 'any', ...(value === 'walkin' ? { day: 0 } : {}) }, 'm-' + value);
+    if (name === 'from') setBook({ from: value }, id);
     if (id === 'bk-time') setBook({ t: value ? +value : null });
-    if (name === 'who') setBook({ who: value });
+    const w = name.match(/^who(\d*)$/); if (w) setBook(+w[1] ? { more: bk.more.map((x, k) => k === w[1] - 1 ? { ...x, who: value } : x) } : { who: value });
   });
   const onScreen = all => [...all].find(e => e.getClientRects().length); // the one that is on the screen
   const shutPop = () => { const all = [...document.querySelectorAll(`[data-pop="${pop}"]`)]; pop = ''; document.querySelectorAll('.pop').forEach(x => x.remove()); all.forEach(t => t.setAttribute('aria-expanded', 'false')); return onScreen(all); };
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop && pop !== 'bkday') { e.preventDefault(); shutPop()?.focus(); return; } if (e.key === 'Escape' && $('panel').open && $('panel').classList.contains('beside')) $('panel').close(); });
 
+  /* ---------- Dragging an appointment to another time, person or day ---------- */
+  const mayDrag = v => !care() && state.date >= 0 && MOVES.includes(v.status);
+  let drag = null, dropped = 0; // on a phone, keep the finger on the appointment for a moment first, so scrolling still works
+  const say1 = (text, bad) => { let x = $('dragsay'); if (!text) return x?.remove(); if (!x) { x = document.createElement('div'); x.id = 'dragsay'; x.setAttribute('role', 'status'); document.body.append(x); } x.className = `${bad ? 'no' : ''} ${drag && drag.y > innerHeight * .6 ? 'high' : ''}`; if (x.textContent !== text) x.textContent = text; };
+  // Treatments of one visit move together. Only the one that is dragged changes person.
+  const landing = () => {
+    const { v, vs, who, t } = drag, day = state.date, ids = vs.map(x => x.id), list = [];
+    for (const x of vs) {
+      const s = serviceOf(x), w = x === v ? who : x.who, at1 = x.t + t - v.t, why = s.who.includes(w) ? clash(day, at1, s, w, ids, x.patient) : `${staff(w).short} does not do ${s.name}.`;
+      if (why) return { why }; list.push({ t: at1, who: w, room: roomAt(day, at1, s, ids, x.room) });
+    }
+    return { list };
+  };
+  const paintDrag = () => {
+    document.querySelectorAll('.ghost').forEach(x => x.remove()); document.querySelectorAll('.lifted').forEach(x => x.classList.remove('lifted'));
+    const { v, vs, t, who, over } = drag; vs.forEach(x => document.querySelector(`.cal [data-visit="${x.id}"]`)?.classList.add('lifted'));
+    if (over) return say1(over.id === 'week' ? 'Drop it on a day that opens' : `Hold here to open ${over}`);
+    if (t == null) return say1('');
+    const l = drag.plan = landing(); vs.forEach(x => { const w = x === v ? who : x.who, at1 = x.t + t - v.t, col = document.querySelector(`.col[data-col="${w}"]`), g = document.createElement('div'); g.className = `ghost drop1 ${l.why ? 'no' : ''}`; g.style.cssText = `--t:${pct(at1)};--l:${x.len / 7.2}`; g.innerHTML = `<b>${clock(at1)}</b><br>${esc(x.patient)}`; col.append(g); });
+    say1(l.why || `${state.date ? `${DATES[state.date].wd} ${DATES[state.date].n}, ` : ''}${clock(t)} with ${staff(who).short}`, !!l.why);
+  };
+  const aimDrag = () => {
+    const { x, y } = drag, over = document.elementFromPoint(x, y)?.closest?.('#week [data-date],#wk-next,#wk-prev'), to = over && !over.disabled ? +over.dataset.date : null;
+    if (to !== drag.to) { clearTimeout(drag.wait); drag.to = to; if (to !== null && to >= 0 && to !== state.date) drag.wait = setTimeout(() => { if (!drag) return; $('dragkeep') || document.body.insertAdjacentHTML('beforeend', '<div id="dragkeep" hidden></div>'); $('dragkeep').append(drag.el); state.date = to; draw(); drag.to = null; aimDrag(); }, 500); }
+    drag.over = to === null ? '' : to < 0 ? 'another day. This one has passed' : to === state.date ? '' : DATES[to].full;
+    if (over) { drag.t = null; return paintDrag(); }
+    const cols = [...document.querySelectorAll('.col')], box = $('cal')?.getBoundingClientRect(); if (!cols.length || DATES[state.date].shut || y < box.top - 60 || y > box.bottom + 60) { drag.t = null; return paintDrag(); }
+    const c = cols.reduce((a, b) => { const far = e => { const r = e.getBoundingClientRect(); return Math.max(r.left - x, x - r.right, 0); }; return far(b) < far(a) ? b : a; }), r = c.getBoundingClientRect();
+    drag.who = c.dataset.col; drag.t = Math.max(OPEN, Math.min(CLOSE - drag.v.len, OPEN + Math.round((y - drag.off - r.top) / r.height * (CLOSE - OPEN) / 15) * 15)); paintDrag();
+  };
+  // Near the upper or lower edge the calendar scrolls along
+  const roll = () => { if (!drag?.on) return; const c = $('cal'), r = c?.getBoundingClientRect(); if (r && !drag.over && drag.t != null) { const top = r.top + 70, by = drag.y < top ? drag.y - top : drag.y > r.bottom - 50 ? drag.y - r.bottom + 50 : 0; if (by) { const was = c.scrollTop; c.scrollTop += Math.max(-14, Math.min(14, by / 4)); if (c.scrollTop !== was) aimDrag(); } const h = c, b = r, side =  drag.x > b.right - 36 ? 7 : drag.x < b.left + 36 ? -7 : 0; if (side) { const was = h.scrollLeft; h.scrollLeft += side; if (h.scrollLeft !== was) aimDrag(); } } requestAnimationFrame(roll); };
+  const lift = () => { if (!drag || drag.on) return; drag.on = true; document.body.classList.add('dragging'); hideToast(); if (drag.touch) navigator.vibrate?.(12); document.querySelectorAll('.hint').forEach(h => { h.hidden = true; }); aimDrag(); requestAnimationFrame(roll); };
+  const letGo = () => { const d = drag; clearTimeout(d?.hold); clearTimeout(d?.wait); drag = null; if (d?.on) { dropped = Date.now(); document.body.classList.remove('dragging'); say1(''); $('dragkeep')?.remove(); document.querySelectorAll('.ghost').forEach(x => x.remove()); document.querySelectorAll('.lifted').forEach(x => x.classList.remove('lifted')); } return d; };
+  document.addEventListener('pointerdown', e => {
+    const el = e.target.closest?.('.cal .slot.grabs'); if (!el || bk || drag || e.button || tour && !(now1()?.free && aim()?.contains(el)) || !$('panel').classList.contains('beside') && $('panel').open) return;
+    const v = visit(el.dataset.visit), vs = partsOf(v).filter(x => MOVES.includes(x.status)), touch = e.pointerType !== 'mouse';
+    drag = { el, v, vs, touch, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, off: e.clientY - el.getBoundingClientRect().top + 2, from: state.date, t: null, to: null, id: e.pointerId };
+    if (touch) drag.hold = setTimeout(lift, 380);
+  });
+  document.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return; const far = Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0); drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.on) return aimDrag();
+    if (drag.touch) { if (far > 10) letGo(); } else if (far > 5) lift();
+  });
+  document.addEventListener('touchmove', e => { if (drag?.on && e.cancelable) e.preventDefault(); }, { passive: false });
+  document.addEventListener('contextmenu', e => { if (drag?.touch) e.preventDefault(); });
+  const dragBack = () => { const d = letGo(); if (d?.on && d.from !== state.date) { state.date = d.from; draw(); } };
+  document.addEventListener('pointercancel', e => { if (drag && e.pointerId === drag.id) dragBack(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && drag?.on) { e.preventDefault(); e.stopImmediatePropagation(); dragBack(); } }, true);
+  document.addEventListener('pointerup', e => {
+    if (!drag || e.pointerId !== drag.id) return; if (drag.on) aimDrag(); const plan1 = drag.on && drag.t != null ? drag.plan : null, d = letGo(); if (!d.on) return;
+    const day = state.date, { v, vs } = d, back = () => { if (d.from !== state.date) { state.date = d.from; draw(); } };
+    if (!plan1) return back();
+    if (plan1.why) { back(); return toast(`Not moved. ${plan1.why}`, '', 1); }
+    if (day === d.from && d.t === v.t && d.who === v.who) return;
+    if (tour) { tour.used = 1; tourEl.classList.add('used'); } before = JSON.stringify({ ...state, date: d.from }); if (day !== d.from) splitOff(vs); vs.forEach((x, k) => putAt(x, day, plan1.list[k]));
+    after1(`Moved ${v.patient}${vs.length > 1 ? `, ${vs.length} treatments,` : ''} to ${day ? DATES[day].full : 'today'}, ${clock(v.t)} with ${staff(v.who).short}.`, v.id);
+  });
+  addEventListener('click', e => { if (Date.now() - dropped < 120) { e.stopPropagation(); e.preventDefault(); } }, true); // letting go is not a tap
+
   // Pointing at an empty time shows what a click would book
   const timeAt = (c, e) => { const r = c.getBoundingClientRect(), t = OPEN + Math.floor((e.clientY - r.top) / r.height * 24) * 30; return t >= CLOSE || state.date < 0 || (!state.date && t < NOW) ? 0 : t; };
   document.addEventListener('pointermove', e => {
-    if (e.pointerType === 'touch') return;
+    if (e.pointerType === 'touch' || drag?.on) return;
     const c = e.target.classList?.contains('col') ? e.target : null, t = c && timeAt(c, e);
     document.querySelectorAll('.hint').forEach(h => { const on = t && h.parentNode === c; h.hidden = !on; if (on) { h.style.cssText = `--t:${pct(t)};--l:${30 / 7.2}`; h.textContent = `Book ${clock(t)}`; } });
   });
 
   /* ---------- Reminders for tomorrow ---------- */
-  const toRemind = () => dayVisits(1).filter(v => !D().reminded[v.id]);
+  const toRemind = () => dayVisits(1).filter(v => partsOf(v)[0] === v && !D().reminded[v.id]); // one message for each person
   // No treatment names: other people may see the patient's phone.
   const WORDS = 'Hi {name}, this is Max Beaut Alabang. We look forward to seeing you tomorrow, {day}, at {time}. Please reply YES to confirm, or tell us if you need another time.';
   const firstOf = v => v.patient.split(' ')[0];
@@ -649,7 +782,7 @@
   const words = v => fill(D().texts[v.id] ?? shared(), v);
   let rmOpen = null;
   const openRemind = focusId => {
-    const l = [...dayVisits(1)].sort((a, b) => a.t - b.t), sent = l.filter(v => D().reminded[v.id]).length;
+    const l = dayVisits(1).filter(v => partsOf(v)[0] === v).sort((a, b) => a.t - b.t), sent = l.filter(v => D().reminded[v.id]).length;
     if (!l.some(v => v.id === rmOpen)) rmOpen = (toRemind().sort((a, b) => a.t - b.t)[0] || l[0])?.id;
     $('panel').innerHTML = `<div class="panel">${panelHead('Remind tomorrow’s patients')}<div class="pbody">${l.length ? `<div class="sent"><span class="pips" aria-hidden="true">${l.map(v => `<i class="${D().reminded[v.id] ? 'on' : ''}"></i>`).join('')}</span>${sent} of ${l.length} copied</div>
       <ul class="remind">${l.map(v => { const on = v.id === rmOpen, did = D().reminded[v.id], own = D().texts[v.id] != null; return `<li class="${on ? 'open' : ''}"><button class="line" id="o-${v.id}" data-rm="${v.id}" aria-expanded="${on}"><span class="mark ${did ? 'did' : ''}">${did ? icon('check') : initials(v.patient)}</span><span class="what"><strong>${esc(v.patient)}</strong><small>${clock(v.t)}, ${esc(v.phone || byName(v.patient)?.phone || '')}</small></span>${v.status === 'unsure' ? '<span class="tag warn">Not confirmed</span>' : did ? '<span class="tag ok">Copied</span>' : ''}</button>
@@ -750,7 +883,7 @@
     if (digits(obk.phone).length !== 11) return fail('phone', 'ob-phone');
     const f = freeTimes(obk.day, s).find(x => x.t === obk.t); if (!f) { obk.t = null; return fail('gone', 'h1'); }
     const n = digits(obk.phone), phone = `${n.slice(0, 4)} ${n.slice(4, 7)} ${n.slice(7)}`;
-    dayVisits(obk.day).push({ id: 'o' + Date.now().toString(36), t: f.t, len: s.len, who: f.who, patient: obk.name.trim().replace(/\s+/g, ' ').slice(0, 60), phone, service: s.name, short: s.short, price: s.price, pack: '', status: 'unsure', online: 1, pay: 'To pay on the day', room: roomAt(obk.day, f.t, s) });
+    dayVisits(obk.day).push({ id: 'o' + Date.now().toString(36), t: f.t, len: s.len, who: f.who, patient: obk.name.trim().replace(/\s+/g, ' ').slice(0, 60), phone, service: s.name, short: s.short, price: s.price, pack: '', status: 'unsure', online: 1, from: 'Google Maps', pay: 'To pay on the day', room: roomAt(obk.day, f.t, s) });
     obk = { sid: '', day: null, t: null, from: 0, name: '', phone: '', err: '', done: { service: s.name, when: `${wdOf(obk.day)}, ${date(DATES[obk.day].iso, 1)}, ${clock(f.t)}`, phone } };
     before = null; draw(); scrollTo(0, 0); $('h1').focus({ preventScroll: true }); ping('good');
   };
@@ -829,7 +962,7 @@
   const meta = l => `<ul class="meta">${l.filter(Boolean).map(([ic, t]) => `<li>${icon(ic)}${t}</li>`).join('')}</ul>`;
   const patientPage = p => {
     const age = p.born ? Math.floor((Date.parse(TODAY) - Date.parse(p.born)) / 31557600000) : 0, call = toCall(p), active = p.packs.filter(k => punches(p, k).left), finished = p.packs.filter(k => !punches(p, k).left);
-    const all = visitsOf(p), year = p.past.filter(x => x.date.startsWith(TODAY.slice(0, 4))), doneNow = all.filter(x => !x.i && ['done', 'unbilled'].includes(x.v.status)), owes = all.filter(x => x.v.status === 'unbilled'), owed = owes.reduce((a, x) => a + dueOf(x.v), 0);
+    const all = visitsOf(p), year = p.past.filter(x => x.date.startsWith(TODAY.slice(0, 4))), doneNow = all.filter(x => !x.i && ['done', 'unbilled'].includes(x.v.status)), owes = all.filter(x => x.v.status === 'unbilled'), owed = [...new Set(owes.map(x => bill(x.v.id)))].reduce((a, b) => a + sums(b).due, 0);
     const spent = year.filter(x => !x.pack).reduce((a, x) => a + service(x.sid).price, 0) + doneNow.filter(x => x.v.status === 'done' && !x.v.pack).reduce((a, x) => a + x.v.price, 0) + p.packs.filter(k => k.bought.startsWith(TODAY.slice(0, 4))).reduce((a, k) => a + k.price, 0);
     const warn = [p.alert && ['shield-alert', state.role === 'doctor' ? 'Read the medical notes before any treatment.' : 'Ask the nurse or doctor before any treatment.'], !p.signed && ['file-text', 'Privacy notice not signed yet.', '<button class="btn" data-do="sign">Mark as signed</button>'], call && ['phone', call + '.'], owed && !care() && ['receipt-text', `${peso(owed)} to pay.`, `<a class="btn" href="#checkout/${owes[0].v.id}">Take payment</a>`, 1]].filter(Boolean);
     return `<div class="crumb"><a class="btn plain" href="#${backTo()}">${icon('arrow-left')}${placeName(backTo())}</a></div>
@@ -852,7 +985,7 @@
       <div class="field"><label for="pf-phone">Mobile number</label><input type="tel" id="pf-phone" value="${esc(pf.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number with 11 digits.')}</div>
       <div id="twin" class="field" aria-live="polite">${twinBox()}</div>
       <div class="field"><label for="pf-born">Birthday <span>(optional)</span></label><input type="date" id="pf-born" value="${pf.born || ''}" max="${TODAY}"></div>
-      <div class="field"><label for="pf-source">How did they hear about the clinic? <span>(optional)</span></label><select id="pf-source"><option value="">Not asked</option>${['Friend', 'Facebook', 'Instagram', 'TikTok', 'Walked in'].map(s => `<option${s === pf.source ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
+      <div class="field"><label for="pf-source">How did they hear about the clinic? <span>(optional)</span></label><select id="pf-source"><option value="">Not asked</option>${SOURCES.map(s => `<option${s === pf.source ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
       <label class="tick"><input type="checkbox" id="pf-signed"${pf.signed ? ' checked' : ''}><span>The patient has read and signed the privacy notice</span></label></div>
       <div class="pfoot"><button class="btn main big">${pf.id ? 'Save changes' : 'Add patient'}</button></div></form>`;
     if (focusId) $(focusId).focus();
@@ -920,16 +1053,16 @@
   const r2 = n => Math.round(n * 100) / 100;
   const product = id => PRODUCTS.find(x => x.id === id), plan = id => PACKAGES.find(x => x.id === id);
   const sidOf = v => serviceOf(v)?.id;
-  const bill = id => { const v = visit(id); if (v) D().bills[id] ||= { id, visit: id, patient: v.patient, items: [] }; const b = D().bills[id]; return b && (!b.visit || v) ? b : null; };
-  const ofVisit = b => b.visit ? visit(b.visit) : null;
+  const bill = id => { const v = visit(id), key = v ? v.group || v.id : id; if (v) D().bills[key] ||= { id: key, visit: key, patient: v.patient, items: [] }; const b = D().bills[key]; return b && (!b.visit || v) ? b : null; };
+  const ofVisit = b => b.visit ? visit(b.visit) : null, onBill = b => partsOf(ofVisit(b)); // onBill: every treatment of the visit
   // A discount is either waiting with the owner (still a task) or already decided (kept on the bill)
   const asked = b => D().tasks.find(t => t.kind === 'discount' && (t.bill || t.visit) === b.id);
   const refunding = b => D().tasks.find(t => t.kind === 'refund' && t.bill === b.id);
   const covers = (ref, v) => [plan(ref).sid, plan(ref).also].includes(sidOf(v));
-  const newPack = b => { const v = ofVisit(b); return v && !v.pack && b.first !== false ? b.items.find(x => x.kind === 'pack' && covers(x.ref, v)) : null; };
+  const newPack = (b, v) => v && !v.pack && b.first !== false ? b.items.find(x => x.kind === 'pack' && covers(x.ref, v)) : null; // a package sold now that already pays for this treatment
   const lines = b => {
-    const v = ofVisit(b), out = [];
-    if (v) { const sv = serviceOf(v), k = v.pack && byName(v.patient)?.packs.find(x => x.id === v.pack), first = newPack(b); out.push({ name: v.service, sub: k ? `One session of the ${k.title}` : first ? 'First session of the new package' : `${staff(v.who).short}, ${dayOf(v.id) ? `${DATES[dayOf(v.id)].wd} ${DATES[dayOf(v.id)].n}, ` : ''}${clock(v.t)}`, price: v.pack || first ? 0 : v.full || v.price, icon: k || first ? 'package' : 'sparkles', free: !!(k || first), ...(sv?.per ? { count: v.n || 1, qty: v.n || 1, per: sv } : {}) }); }
+    const out = [], all = onBill(b);
+    for (const v of all) { const sv = serviceOf(v), k = v.pack && byName(v.patient)?.packs.find(x => x.id === v.pack), first = newPack(b, v); out.push({ v: v.id, name: v.service, sub: k ? `One session of the ${k.title}` : first ? 'First session of the new package' : `${staff(v.who).short}, ${dayOf(v.id) ? `${DATES[dayOf(v.id)].wd} ${DATES[dayOf(v.id)].n}, ` : ''}${clock(v.t)}`, price: v.pack || first ? 0 : v.full || v.price, icon: k || first ? 'package' : 'sparkles', free: !!(k || first), ...(sv?.per ? { count: v.n || 1, qty: v.n || 1, per: sv } : {}) }); }
     b.items.forEach((x, i) => { const d = x.kind === 'pack' ? plan(x.ref) : x.kind === 'product' ? product(x.ref) : x; out.push({ i, kind: x.kind, qty: x.qty || 1, name: d.name, sub: x.kind === 'pack' ? `${plural(d.total, 'session')}, ${d.months} months${d.gift ? `, ${d.gift.total} free LED sessions` : ''}` : x.kind === 'product' ? `${peso(d.price)} each` : 'Package', price: d.price * (x.qty || 1), icon: x.kind === 'product' ? 'shopping-bag' : 'package' }); });
     return out;
   };
@@ -944,20 +1077,44 @@
   const want = b => { const { due, sub } = sums(b), ask = asked(b); return ask ? Math.max(0, r2(due - cutOn(ask, sub))) : due; };
   const held = b => !!b && !b.done && !!asked(b) && sums(b).due > 0 && !want(b);
   const drafts = () => Object.values(D().bills).filter(b => !b.visit && !b.done && (b.items.length || sums(b).paid));
-  const toPay = () => [...D().visits.filter(v => v.status === 'unbilled').sort((a, b) => a.t - b.t).map(v => bill(v.id)), ...drafts()];
+  const toPay = () => [...new Set(D().visits.filter(v => v.status === 'unbilled' && !waits(v)).sort((a, b) => a.t - b.t).map(v => bill(v.id))), ...drafts()];
   const what = b => lines(b).map(l => l.name).join(', ') || 'New sale';
   const whoPays = b => b.patient || 'No name';
   const face = (n, big) => `<span class="face ${big || ''}">${n ? initials(n) : icon('shopping-bag')}</span>`;
 
   /* ---------- Checkout: who is paying ---------- */
-  const billRow = (b, tag) => { const s = sums(b), v = ofVisit(b), ask = asked(b), nudge = !owner() && D().tasks.some(t => t.asked && t.visit === b.id); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${nudge ? '<span class="tag warn">The owner is asking</span>' : held(b) ? '<span class="tag warn">Owner to decide</span>' : ask ? `<span class="tag warn">${owner() ? `Approve ${offAmt(ask)} off?` : `Asked for ${offAmt(ask)} off`}</span>` : s.paid && s.due ? '<span class="tag warn">Part paid</span>' : tag && v ? `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>` : ''}<span class="amt">${s.due ? money(s.due) : s.paid ? 'Paid ahead' : lines(b).some(l => l.free) ? 'Package' : money(0)}</span>${icon('chevron-right')}</a></li>`; };
+  const billRow = (b, tag) => { const s = sums(b), v = ['now', 'here'].map(k => onBill(b).find(x => x.status === k)).find(Boolean) || ofVisit(b), ask = asked(b), nudge = !owner() && D().tasks.some(t => t.asked && t.visit === b.id); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${nudge ? '<span class="tag warn">The owner is asking</span>' : held(b) ? '<span class="tag warn">Owner to decide</span>' : ask ? `<span class="tag warn">${owner() ? `Approve ${offAmt(ask)} off?` : `Asked for ${offAmt(ask)} off`}</span>` : s.paid && s.due ? '<span class="tag warn">Part paid</span>' : tag && v ? `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>` : ''}<span class="amt">${s.due ? money(s.due) : s.paid ? 'Paid ahead' : lines(b).some(l => l.free) ? 'Package' : money(0)}</span>${icon('chevron-right')}</a></li>`; };
   const checkout = () => {
-    const now = toPay().filter(want), fix = Object.values(D().bills).filter(b => held(b) || sums(b).pays.some(lost)), soon = D().visits.filter(v => ['now', 'here'].includes(v.status) && !bill(v.id).done && !held(bill(v.id))).sort((a, b) => a.t - b.t).map(v => bill(v.id)), paidList = Object.values(D().bills).filter(b => b.done && !fix.includes(b)).sort((a, b) => b.done - a.done);
+    const now = toPay().filter(want), fix = Object.values(D().bills).filter(b => held(b) || sums(b).pays.some(lost)), soon = [...new Set(D().visits.filter(v => (['now', 'here'].includes(v.status) || waits(v)) && !bill(v.id).done && !held(bill(v.id))).sort((a, b) => a.t - b.t).map(v => bill(v.id)))], paidList = Object.values(D().bills).filter(b => b.done && !fix.includes(b)).sort((a, b) => b.done - a.done);
     return `<div class="bar"><div class="head"><h1 tabindex="-1" id="h1">Checkout</h1></div><div class="does"><button class="btn main" id="sale" data-do="sale">${icon('plus')}New sale</button></div></div>
       <div class="grid even"><div class="stack">${fix.length ? `<section class="card"><h2>To sort out</h2><ul class="lines">${fix.map(b => `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${held(b) ? `${sums(b).paid ? `Paid ${peso(sums(b).paid)}. ` : ''}The ${offAmt(asked(b))} discount needs the owner’s OK` : `${sums(b).pays.find(lost).how} payment never arrived`}</small></span>${held(b) ? '<span class="tag warn">Owner to decide</span>' : '<span class="tag bad">Not found</span>'}<span class="amt">${money(held(b) ? sums(b).due : sums(b).pays.find(lost).amount)}</span>${icon('chevron-right')}</a></li>`).join('')}</ul></section>` : ''}<section class="card"><h2>Ready to pay ${count(now.length)}</h2>${now.length ? `<ul class="lines">${now.map(b => billRow(b)).join('')}</ul>` : `<div class="clear"><span class="mark">${icon('check')}</span><div><h3>Everyone has paid</h3><p>Patients appear here when their treatment is finished.</p></div></div>`}</section>
       ${soon.length ? `<section class="card"><h2>Still in the clinic</h2><ul class="lines">${soon.map(b => billRow(b, 1)).join('')}</ul></section>` : ''}</div>
       <section class="card"><h2>Paid today ${paidList.length ? `<span class="num">${paidList.length}</span>` : ''}</h2>${paidList.length ? `<ul class="lines">${paidList.map(b => { const s = sums(b), back = s.pays.some(p => p.amount < 0); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${s.pays.some(p => p.unchecked) ? '<span class="tag warn">Not checked</span>' : back ? '<span class="tag">Refunded</span>' : !b.invoice && s.total ? '<span class="tag warn">No invoice</span>' : ''}<span class="ways-used">${[...new Set(s.pays.map(p => p.how))].map(h => `<span title="${h}">${icon(HOW[h])}<span class="sr">${h}</span></span>`).join('')}</span><span class="amt">${s.pays.length ? money(s.paid) : 'Package'}</span></a></li>`; }).join('')}</ul>` : '<p class="note">No payments yet today.</p>'}</section></div>${practice()}`;
   };
+
+  /* ---------- A photo with a payment: the transfer screenshot, or the card slip ---------- */
+  // Pictures stay out of the state, because Undo copies the state. In this practice version they never leave the device.
+  const PHOTOS = new Map([['sample', SLIP]]);
+  const shrink = file => new Promise((ok, no) => { const u = URL.createObjectURL(file), im = new Image(), end = f => { URL.revokeObjectURL(u); f(); }; im.onerror = () => end(no); im.onload = () => end(() => { const k = Math.min(1, 1400 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'), g = c.getContext('2d'); c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(im, 0, 0, c.width, c.height); ok(c.toDataURL('image/jpeg', .82)); }); im.src = u; });
+  const photoWord = how => how === 'Card' ? 'card slip' : how === 'GCash' ? 'GCash transfer' : 'bank transfer';
+  const photoAdd = (at, text, cls = '') => `<label class="btn shotadd ${cls}"><input type="file" accept="image/*" id="ph-${at}" data-photo="${at}">${icon('image-plus')}<span>${text}</span></label>`;
+  const photoPic = (at, id, cls = '') => !PHOTOS.has(id) ? '' : `<button type="button" class="shot ${cls}" data-shot="${at}" aria-label="See the photo"><img src="${PHOTOS.get(id)}" alt="Photo of the payment"></button>`;
+  const addPhoto = async (file, at) => {
+    const own = at === 'pay', p = !own && D().payments.find(x => x.id === at), oops = text => { ping('oops'); if (own) { pay.err = ['photo', text]; draw('ph-pay'); } else if ($('shot-err')) $('shot-err').textContent = text; };
+    let data; try { if (!file.type.startsWith('image/')) throw 0; data = await shrink(file); } catch { return oops('This file could not be opened. Use a photo or a screenshot.'); }
+    const same = D().payments.find(x => x.id !== at && x.photo && PHOTOS.get(x.photo) === data); if (same) return oops(`This photo is already used for ${whoPays(bill(same.bill))}, ${peso(same.amount)}. Ask for the right one.`);
+    const id = 'f' + PHOTOS.size; PHOTOS.set(id, data);
+    if (own) { if (!$('pay') || pay.how === 'Cash') return; pay.photo = id; if (pay.err[0] === 'photo' || pay.err[0] === 'ref') pay.err = ''; draw('shot-off'); } else if (p) { before = JSON.stringify(state); p.photo = id; const was = before; draw(); openShot(at); toast('Photo saved with the payment.'); before = was; }
+  };
+  document.addEventListener('change', e => { const at = e.target.dataset?.photo, file = at && e.target.files[0]; if (file) { e.target.value = ''; addPhoto(file, at); } }, true);
+  document.addEventListener('paste', e => { const file = [...e.clipboardData?.files || []].find(x => x.type.startsWith('image/')), at = $('shot-view')?.dataset.at || ($('pay') && !$('panel').open && pay.how !== 'Cash' ? 'pay' : ''); if (file && at) { e.preventDefault(); addPhoto(file, at); } });
+  const openShot = at => {
+    const own = at === 'pay', p = own ? { ...pay, amount: amount(pay.got ?? want(cur())) } : D().payments.find(x => x.id === at), seen1 = PHOTOS.has(p.photo), who = own ? whoPays(cur()) : whoPays(bill(p.bill)), t = !own && D().tasks.find(t => t.payment === at), can = own || !shutDay();
+    $('panel').innerHTML = `<div class="panel">${panelHead(seen1 ? `Photo of the ${photoWord(p.how)}` : `Add a photo of the ${photoWord(p.how)}`)}<div class="pbody" id="shot-view" data-at="${at}">${seen1 ? `<img class="bigshot" src="${PHOTOS.get(p.photo)}" alt="Photo of the payment from ${esc(who)}">` : ''}${facts([['Patient', esc(who)], ['Amount', money(p.amount), 1], ...(p.ref ? [['Reference', `Ending in ${esc(p.ref)}`]] : [])])}<p class="err" id="shot-err" role="alert"></p></div>
+      <div class="pfoot">${t && owner() && p.unchecked ? `<button type="button" class="btn main big" data-task="${t.id}">Check this payment</button>` : ''}${can ? photoAdd(at, seen1 ? 'Use another photo' : 'Choose or take a photo', seen1 ? 'big' : 'main big') : ''}<button type="button" class="btn big" data-do="close">Close</button></div></div>`;
+    show(true);
+  };
+  document.addEventListener('click', e => { const x = e.target.closest?.('[data-shot]'); if (x) openShot(x.dataset.shot); });
 
   /* ---------- Checkout: one bill ---------- */
   let pay = { how: 'Cash', got: null, ref: '', seen: false, err: '' };
@@ -974,12 +1131,13 @@
     const due = want(b), v = payView(b), val = pay.got === null ? plain(due) : pay.got, cash = pay.how === 'Cash', bad = k => pay.err[0] === k ? ' aria-invalid="true" aria-describedby="pay-err"' : '', err = k => pay.err[0] === k ? `<p class="err" id="pay-err" role="alert">${pay.err[1]}</p>` : '';
     return `<form id="pay" novalidate autocomplete="off"><fieldset class="field"><legend class="sr">How are they paying?</legend><div class="ways">${Object.entries(HOW).map(([h, ic]) => `<label><input type="radio" name="how" id="how-${ic}" value="${h}"${h === pay.how ? ' checked' : ''}><span>${icon(ic)}${h}</span></label>`).join('')}</div></fieldset>
       <div class="field"><label for="pay-got">${cash ? 'Cash received' : 'Amount'}</label><div class="pesos"><span aria-hidden="true">₱</span><input type="text" inputmode="decimal" id="pay-got" value="${esc(val)}"${bad('got')}></div>${err('got')}${cash ? `<div class="mini quick">${notes(due).map((n, i) => `<button type="button" class="btn" data-got="${n}" aria-pressed="${n === v.got}">${i || n !== due ? `₱${plain(n)}` : 'Exact'}</button>`).join('')}</div>` : ''}</div>
-      ${proof(pay.how) ? `<div class="field"><label for="pay-ref">Last 4 digits of the reference</label><input type="text" inputmode="numeric" maxlength="4" id="pay-ref" value="${esc(pay.ref)}"${bad('ref')}>${err('ref')}</div><label class="tick field"><input type="checkbox" id="pay-seen"${pay.seen ? ' checked' : ''}><span>I can see the money in the clinic’s ${pay.how === 'GCash' ? 'GCash' : 'bank account'}</span></label><p class="hintline" id="pay-ask"${pay.seen ? ' hidden' : ''}>${icon('clock')}Not visible yet? ${owner() ? 'It goes on your Today list to check later.' : 'The owner will be asked to check it.'}</p>` : pay.how === 'Card' ? `<p class="hintline">${icon('credit-card')}Charge the card terminal first, then record it here.</p>` : ''}
+      ${cash ? '' : `<div class="field shots">${pay.photo ? `${photoPic('pay', pay.photo)}<span>${icon('check')}Photo added</span><button type="button" class="btn plain" id="shot-off" data-do="nophoto">Remove</button>` : `${photoAdd('pay', `Add photo of the ${photoWord(pay.how)}`)}<small>or paste a screenshot here</small>`}${err('photo')}</div>`}
+      ${proof(pay.how) ? `<div class="field"><label for="pay-ref">Last 4 digits of the reference${pay.photo ? ' <span>(optional)</span>' : ''}</label><input type="text" inputmode="numeric" maxlength="4" id="pay-ref" value="${esc(pay.ref)}"${bad('ref')}>${err('ref')}</div><label class="tick field"><input type="checkbox" id="pay-seen"${pay.seen ? ' checked' : ''}><span>I can see the money in the clinic’s ${pay.how === 'GCash' ? 'GCash' : 'bank account'}</span></label><p class="hintline" id="pay-ask"${pay.seen ? ' hidden' : ''}>${icon('clock')}Not visible yet? ${owner() ? 'It goes on your Today list to check later.' : 'The owner will be asked to check it.'}</p>` : pay.how === 'Card' ? `<p class="hintline">${icon('credit-card')}Charge the card terminal first, then record it here.</p>` : ''}
       <div class="change" id="change" aria-live="polite">${v.box}</div>${err('who')}<button class="btn main big" id="pay-go">${v.go}</button></form>`;
   };
   const lost = p => D().tasks.some(t => t.payment === p.id && t.missing);
   const splitBar = s => `<div class="split" aria-hidden="true">${s.pays.filter(p => p.amount > 0).map(p => `<span class="m${Object.keys(HOW).indexOf(p.how) + 1}" style="flex:${p.amount}"></span>`).join('')}${s.due ? `<span class="rest" style="flex:${s.due}"></span>` : ''}</div>`;
-  const payRows = (s, b) => s.pays.map(p => `<li>${icon(p.amount < 0 ? 'undo-2' : HOW[p.how])}<span>${p.amount < 0 ? `Refund, ${p.how === 'Cash' ? 'cash' : p.how}` : p.how}<small>${clock(p.t || b.done || NOW)}, ${esc(p.by || 'Front desk')}${p.ref ? `<br>Ending in ${esc(p.ref)}` : ''}</small></span>${lost(p) ? '<span class="tag bad">Not found</span>' : p.unchecked ? owner() && !shutDay() && D().tasks.some(t => t.payment === p.id) ? `<button type="button" class="btn small" data-task="${D().tasks.find(t => t.payment === p.id).id}">Check it</button>` : '<span class="tag warn">Not checked</span>' : ''}<b>${money(p.amount)}</b></li>`).join('');
+  const payRows = (s, b) => s.pays.map(p => `<li>${icon(p.amount < 0 ? 'undo-2' : HOW[p.how])}<span>${p.amount < 0 ? `Refund, ${p.how === 'Cash' ? 'cash' : p.how}` : p.how}<small>${clock(p.t || b.done || NOW)}, ${esc(p.by || 'Front desk')}${p.ref ? `<br>Ending in ${esc(p.ref)}` : ''}</small></span>${PHOTOS.has(p.photo) ? photoPic(p.id, p.photo) : p.how !== 'Cash' && p.amount > 0 && !shutDay() ? `<button type="button" class="icon" data-shot="${p.id}" aria-label="Add a photo of the ${photoWord(p.how)}" title="Add a photo">${icon('image-plus')}</button>` : ''}${lost(p) ? '<span class="tag bad">Not found</span>' : p.unchecked ? owner() && !shutDay() && D().tasks.some(t => t.payment === p.id) ? `<button type="button" class="btn small" data-task="${D().tasks.find(t => t.payment === p.id).id}">Check it</button>` : '<span class="tag warn">Not checked</span>' : ''}<b>${money(p.amount)}</b></li>`).join('');
   const tillCard = b => {
     const s = sums(b), ask = asked(b), some = lines(b).length;
     if (b.done) {
@@ -998,17 +1156,17 @@
       ${!some ? `<p class="hintline">${icon('plus')}Add a product or package first.</p>` : shutDay() ? `<p class="wait">${icon('lock')}Today is closed, so no more payments can be added to it.</p>` : held(b) ? askBox + back1 : s.due ? askBox + payForm(b) : `<button class="btn main big" data-do="settle">Finish</button>`}</section>`;
   };
   const billPage = b => {
-    const v = ofVisit(b), p = byName(b.patient), ls = lines(b), s = sums(b), ask = asked(b), o = ask ? { ...ask, state: 'asked' } : b.off, k = v && !v.pack && !newPack(b) && !b.done && packFor(v.patient, sidOf(v), 0), mayFirst = v && !v.pack && !b.done && b.items.find(x => x.kind === 'pack' && covers(x.ref, v));
-    const sv = v && serviceOf(v), sized = sv?.from && !b.done && !s.paid && !v.pack;
-    const item = l => l.per && !b.done && !s.paid ? `<li><span class="mark">${icon(l.icon)}</span><span class="what"><strong>${esc(l.name)}</strong><small>₱${plain(l.per.price)} per ${l.per.per}</small></span><span class="step"><button class="icon" id="less-v" data-count="${l.count - 1}" aria-label="One less"${l.count < 2 ? ' disabled' : ''}>${icon('minus')}</button><b>${l.count}</b><button class="icon" id="more-v" data-count="${l.count + 1}" aria-label="One more">${icon('plus')}</button></span><span class="amt">${money(l.price)}</span></li>` : `<li><span class="mark">${icon(l.icon)}</span><span class="what"><strong>${esc(l.name)}</strong><small>${esc(l.sub)}</small></span>${l.i !== undefined && !b.done ? `<span class="step">${l.kind === 'product' ? `<button class="icon" id="less-${l.i}" data-qty="${l.i} -1" aria-label="${l.qty > 1 ? 'One less' : 'Remove'} ${esc(l.name)}">${icon(l.qty > 1 ? 'minus' : 'trash-2')}</button><b>${l.qty}</b><button class="icon" id="more-${l.i}" data-qty="${l.i} 1" aria-label="One more ${esc(l.name)}">${icon('plus')}</button>` : `<button class="icon" data-qty="${l.i} -1" aria-label="Remove ${esc(l.name)}">${icon('trash-2')}</button>`}</span>` : l.qty > 1 ? `<span class="tag">× ${l.qty}</span>` : ''}<span class="amt">${l.free ? '<span class="tag ok">Package</span>' : money(l.price)}</span></li>`;
+    const v = ofVisit(b), p = byName(b.patient), ls = lines(b), s = sums(b), ask = asked(b), o = ask ? { ...ask, state: 'asked' } : b.off, vs = onBill(b), open = b.done ? [] : vs, ks = open.filter(v => !v.pack && !newPack(b, v)).map(v => [v, packFor(v.patient, sidOf(v), 0)]).filter(x => x[1]), mayFirst = open.filter(v => !v.pack && b.items.some(x => x.kind === 'pack' && covers(x.ref, v)));
+    const sized = s.paid ? [] : open.filter(v => serviceOf(v)?.from && !v.pack), tail = v => v === vs[0] ? '' : '-' + v.id, few = vs.length > 1;
+    const item = l => l.per && !b.done && !s.paid ? `<li><span class="mark">${icon(l.icon)}</span><span class="what"><strong>${esc(l.name)}</strong><small>₱${plain(l.per.price)} per ${l.per.per}</small></span><span class="step"><button class="icon" id="less-v${tail(visit(l.v))}" data-count="${l.v} ${l.count - 1}" aria-label="One less"${l.count < 2 ? ' disabled' : ''}>${icon('minus')}</button><b>${l.count}</b><button class="icon" id="more-v${tail(visit(l.v))}" data-count="${l.v} ${l.count + 1}" aria-label="One more">${icon('plus')}</button></span><span class="amt">${money(l.price)}</span></li>` : `<li><span class="mark">${icon(l.icon)}</span><span class="what"><strong>${esc(l.name)}</strong><small>${esc(l.sub)}</small></span>${l.i !== undefined && !b.done ? `<span class="step">${l.kind === 'product' ? `<button class="icon" id="less-${l.i}" data-qty="${l.i} -1" aria-label="${l.qty > 1 ? 'One less' : 'Remove'} ${esc(l.name)}">${icon(l.qty > 1 ? 'minus' : 'trash-2')}</button><b>${l.qty}</b><button class="icon" id="more-${l.i}" data-qty="${l.i} 1" aria-label="One more ${esc(l.name)}">${icon('plus')}</button>` : `<button class="icon" data-qty="${l.i} -1" aria-label="Remove ${esc(l.name)}">${icon('trash-2')}</button>`}</span>` : l.qty > 1 ? `<span class="tag">× ${l.qty}</span>` : ''}<span class="amt">${l.free ? '<span class="tag ok">Package</span>' : money(l.price)}</span></li>`;
     return `<div class="crumb"><a class="btn plain" href="#${backTo()}">${icon('arrow-left')}${placeName(backTo())}</a>${!b.visit && !b.done && !s.paid && ls.length ? `<button class="btn plain" data-do="discard">${icon('trash-2')}Discard sale</button>` : ''}</div>
       ${b.patient ? `<div class="bar who">${face(b.patient, 'big')}<div class="head"><h1 tabindex="-1" id="h1">${esc(b.patient)}</h1>${meta([p && ['phone', p.phone], v && !b.done && ['calendar-days', `${dayOf(v.id) ? DATES[dayOf(v.id)].full : 'Today'}, ${clock(v.t)}`], b.done && ['clock', `Paid ${clock(b.done)}`], b.invoice && ['receipt-text', `Invoice ${esc(b.invoice)}`]])}</div><div class="does">${v ? `<button class="btn" id="appt" data-visit="${v.id}">Appointment</button>` : ''}${p ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}</div></div>`
       : `<div class="bar"><div class="head"><h1 tabindex="-1" id="h1">${b.done ? 'Sale' : 'New sale'}</h1></div></div>${b.done ? '' : `<div class="payer"><label for="payer">Patient <span>(needed for packages)</span></label><div class="search">${icon('search')}<input type="text" id="payer" value="${esc(b.find || '')}" placeholder="Name or mobile number"></div><div id="payer-found">${payerFound(b)}</div></div>`}`}
       <div class="grid duo"><section class="card bill"><h2>Bill</h2><ul class="items">${ls.map(item).join('') || '<li class="none">Nothing on the bill yet.</li>'}
       ${o ? `<li class="off ${o.state}"><span class="mark">${icon('tag')}</span><span class="what"><strong>${offAmt(o, s.sub)} discount</strong><small>${esc(o.why)}</small></span>${o.state === 'asked' ? `<span class="tag warn">${owner() ? 'Needs your OK' : 'Asked the owner'}</span>` : o.state === 'no' ? '<span class="tag bad">Declined</span>' : ''}${o.state === 'asked' || b.done || s.paid ? '' : `<button class="icon" data-do="nodiscount" aria-label="Remove discount">${icon('x')}</button>`}<span class="amt">${o.state === 'ok' ? money(-s.cutBy) : ''}</span></li>` : ''}</ul>
-      ${sized ? `<form class="sized" id="sized" novalidate><label for="size-n">Price for this size</label><span class="pesos"><span aria-hidden="true">₱</span><input type="text" inputmode="decimal" id="size-n" value="${plain(v.price)}" aria-describedby="size-err"></span><button class="btn">Save</button><p class="err" id="size-err" role="alert"></p></form>` : ''}
-      ${k ? `<div class="offer">${dots(punches(p, k).used.length, k.total)}<span><b>${esc(k.title)}</b><small>${punches(p, k).open} left</small></span><button class="btn" data-usepack="${k.id}">Use one session</button></div>` : v?.pack && !b.done ? '<button class="btn plain" data-usepack="">Pay for this visit instead</button>' : ''}
-      ${mayFirst ? `<label class="tick inset"><input type="checkbox" id="first"${b.first === false ? '' : ' checked'}><span>Use the first session for today’s ${esc(kind(v))}</span></label>` : ''}
+      ${sized.map(v => { const x = v === sized[0] ? '' : '-' + v.id; return `<form class="sized" id="sized${x}" data-sized="${v.id}" novalidate><label for="size-n${x}">Price for this size${few ? `, ${esc(v.service)}` : ''}</label><span class="pesos"><span aria-hidden="true">₱</span><input type="text" inputmode="decimal" id="size-n${x}" value="${plain(v.price)}" aria-describedby="size-err${x}"></span><button class="btn">Save</button><p class="err" id="size-err${x}" role="alert"></p></form>`; }).join('')}
+      ${ks.map(([v, k]) => `<div class="offer">${dots(punches(p, k).used.length, k.total)}<span><b>${esc(k.title)}</b><small>${punches(p, k).open} left</small></span><button class="btn" data-usepack="${v.id} ${k.id}">Use one session</button></div>`).join('')}${open.filter(v => v.pack).map(v => `<button class="btn plain" data-usepack="${v.id} ">${few ? `Pay for the ${esc(v.service)} instead` : 'Pay for this visit instead'}</button>`).join('')}
+      ${mayFirst.length ? `<label class="tick inset"><input type="checkbox" id="first"${b.first === false ? '' : ' checked'}><span>Use the first session for today’s ${mayFirst.map(v => esc(kind(v))).join(' and ')}</span></label>` : ''}
       ${b.done ? '' : `<div class="adders"><button class="btn" id="add-product" data-add="product">${icon('shopping-bag')}Add product</button><button class="btn" id="add-pack" data-add="pack">${icon('package')}Sell package</button>${ls.length && !o && s.sub && !s.paid ? `<button class="btn" id="add-off" data-do="discount">${icon('tag')}Discount</button>` : ''}</div>`}</section>${tillCard(b)}</div>${practice()}`;
   };
   const placeName = h => { const [a, id] = h.split('/'); return a === 'patients' && person(id) ? esc(person(id).name) : a === 'checkout' && id ? 'Bill' : h === 'patients' ? 'All patients' : (PAGES.find(p => p[0] === a) || PAGES[4])[1]; };
@@ -1019,9 +1177,9 @@
   const packRow = s => `<li class="packs1"><b>${s.name}</b><div>${PACKAGES.filter(x => x.sid === s.id && !x.offer).map(x => `<button type="button" data-put="pack ${x.id}"><span>${x.total} sessions<small>Saves ₱${plain(s.price * x.total - x.price)}</small></span><b>₱${plain(x.price)}</b></button>`).join('')}</div></li>`;
   const offerRow = x => `<li><button class="line" data-put="pack ${x.id}"><span class="mark">${icon('sparkles')}</span><span class="what"><strong>${x.item}</strong><small>${plural(x.total, 'session')}${x.also ? ' each' : ''}, and ${x.gift.total} free LED</small></span><span class="amt">₱${plain(x.price)}</span></button></li>`;
   const drawAdd = cat => {
-    const b = cur(), v = ofVisit(b), mine = v && serviceOf(v), sold = SERVICES.filter(s => s.s5), groups = ['Year-end offers', ...new Set(sold.map(s => s.cat))];
-    const fits = mine ? PACKAGES.filter(x => x.offer && covers(x.id, v)) : [];
-    $('panel').innerHTML = `<div class="panel">${panelHead('Sell a package')}<div class="pbody">${mine?.s5 || fits.length ? `<h3>For today’s treatment</h3><ul class="lines shop">${mine.s5 ? packRow(mine) : ''}${fits.map(offerRow).join('')}</ul><h3>All packages</h3>` : ''}<div class="cats" role="group" aria-label="Show">${groups.map(g => `<button type="button" id="sg-${groups.indexOf(g)}" data-shop="${g}" aria-pressed="${g === cat}">${g}</button>`).join('')}</div>
+    const b = cur(), vs = onBill(b), mine = vs.map(serviceOf).filter(Boolean), today5 = mine.filter(s => s.s5), sold = SERVICES.filter(s => s.s5), groups = ['Year-end offers', ...new Set(sold.map(s => s.cat))];
+    const fits = PACKAGES.filter(x => x.offer && vs.some(v => covers(x.id, v)));
+    $('panel').innerHTML = `<div class="panel">${panelHead('Sell a package')}<div class="pbody">${today5.length || fits.length ? `<h3>For today’s treatment</h3><ul class="lines shop">${today5.map(packRow).join('')}${fits.map(offerRow).join('')}</ul><h3>All packages</h3>` : ''}<div class="cats" role="group" aria-label="Show">${groups.map(g => `<button type="button" id="sg-${groups.indexOf(g)}" data-shop="${g}" aria-pressed="${g === cat}">${g}</button>`).join('')}</div>
       <ul class="lines shop">${cat === groups[0] ? PACKAGES.filter(x => x.offer).map(offerRow).join('') : sold.filter(s => s.cat === cat).map(packRow).join('')}</ul></div></div>`;
   };
   document.addEventListener('click', e => { const x = e.target.closest?.('[data-shop]'); if (x) { const id = x.id, y = $('panel').scrollTop; drawAdd(x.dataset.shop); $('panel').scrollTop = y; $(id).focus({ preventScroll: true }); } });
@@ -1083,59 +1241,60 @@
   const byWay = s => { const l = [...new Set(s.pays.filter(p => p.amount > 0).map(p => p.how === 'Cash' ? 'in cash' : `by ${p.how === 'GCash' ? 'GCash' : p.how.toLowerCase()}`))]; return l.length > 1 ? `${l.slice(0, -1).join(', ')} and ${l.at(-1)}` : l[0]; };
   const needsName = b => b.items.some(x => x.kind === 'pack') && !b.patient;
   const finishBill = b => {
-    const v = ofVisit(b), p = byName(b.patient), first = newPack(b), s = sums(b);
+    const vs = onBill(b), p = byName(b.patient), firsts = vs.map(v => [v, newPack(b, v)]), s = sums(b);
     if (!b.given) b.items.filter(x => x.kind === 'pack').forEach(x => {
       // One card for each treatment in it. The price is on the first card only, so nothing is counted twice.
       const d = plan(x.ref), cards = [{ title: d.also ? `${service(d.sid).name} year-end offer` : d.name, sid: d.sid, total: d.total, price: d.price }];
       if (d.also) cards.push({ title: `${service(d.also).name} year-end offer`, sid: d.also, total: d.total, price: 0 });
       if (d.gift) cards.push({ title: service(d.gift.sid).name, ...d.gift, price: 0 });
-      cards.forEach(c => { const id = `${p.id}k${p.packs.length}`; p.packs.push({ id, ...c, bought: TODAY, ends: later(d.months) }); if (x === first && c.sid === sidOf(v)) { v.full = v.full || v.price; v.pack = id; v.price = 0; } });
+      cards.forEach(c => { const id = `${p.id}k${p.packs.length}`; p.packs.push({ id, ...c, bought: TODAY, ends: later(d.months) }); firsts.forEach(([v, first]) => { if (x === first && c.sid === sidOf(v) && !v.pack) { v.full = v.full || v.price; v.pack = id; v.price = 0; } }); });
     });
     b.given = true;
-    if (v) {
+    for (const v of vs) {
       if (b.off?.state === 'ok' && !v.pack) { v.full = v.full || v.price; v.price = r2(v.full - v.full * b.off.pct / 100); }
       if (v.status === 'unbilled') v.status = 'done';
       v.pay = v.pack ? 'Used one package session' : s.pays.length ? `Paid ${byWay(s)}` : 'No charge';
-      D().tasks = D().tasks.filter(t => !(t.kind === 'unbilled' && t.visit === b.visit));
     }
+    if (vs.length) D().tasks = D().tasks.filter(t => !(t.kind === 'unbilled' && t.visit === b.visit));
     Object.values(D().bills).forEach(x => { x.just = false; });
     b.done = NOW; b.just = true;
   };
   const takePay = () => {
     const b = cur(), due = want(b), got = payView(b).got, fail = (k, text) => { pay.err = [k, text]; draw(k === 'who' ? 'payer' : 'pay-' + k); };
-    const size = $('size-n'); if (size && r2(+size.value.replace(/[₱,\s]/g, '')) !== ofVisit(b).price) return size.form.requestSubmit(); // a price was typed but not saved yet
+    const size = [...document.querySelectorAll('[data-sized]')].find(x => r2(+x.querySelector('input').value.replace(/[₱,\s]/g, '')) !== visit(x.dataset.sized).price); if (size) return size.requestSubmit(); // a price was typed but not saved yet
     if (needsName(b)) return fail('who', 'Choose the patient first, so the package goes on their card.');
     if (!got) return fail('got', 'Enter the amount.');
     if (pay.how !== 'Cash' && got > due) return fail('got', `Only ${peso(due)} is left to pay.`);
-    if (proof(pay.how) && !/^\d{4}$/.test(pay.ref)) return fail('ref', 'Enter the last 4 digits, so the payment can be found later.');
+    if (proof(pay.how) && !/^\d{4}$/.test(pay.ref) && (pay.ref || !pay.photo)) return fail('ref', pay.photo ? 'Enter all 4 digits, or leave it empty.' : 'Enter the last 4 digits, or add a photo, so the payment can be found later.');
     before = JSON.stringify(state);
     const p = { id: 'q' + (state.n = (state.n || 0) + 1), bill: b.id, how: pay.how, amount: Math.min(got, due), t: NOW, by: by() };
     if (pay.how === 'Cash') D().close.counted = null; unsend();
     if (pay.how === 'Cash' && got > due) p.got = got;
-    if (proof(pay.how)) { p.ref = pay.ref; if (!pay.seen) { p.unchecked = true; D().tasks.push({ id: 'x' + p.id, kind: 'gcash', how: pay.how, patient: whoPays(b), payment: p.id, what: what(b), amount: p.amount, ref: `ending in ${pay.ref}`, t: NOW }); } }
+    if (pay.photo && pay.how !== 'Cash') p.photo = pay.photo;
+    if (proof(pay.how)) { p.ref = pay.ref; if (!pay.seen) { p.unchecked = true; D().tasks.push({ id: 'x' + p.id, kind: 'gcash', how: pay.how, patient: whoPays(b), payment: p.id, what: what(b), amount: p.amount, ref: pay.ref ? `ending in ${pay.ref}` : '', t: NOW }); } }
     D().payments.push(p);
     pay = { how: 'Cash', got: null, ref: '', seen: false, err: '' };
     const s = sums(b); if (!s.due) finishBill(b);
     after1(held(b) ? `Took ${peso(p.amount)}. The owner decides about the last ${peso(s.due)}.` : s.due ? `Took ${peso(p.amount)}. ${peso(want(b))} left to pay.` : `${b.patient || 'Sale'}: paid.`);
   };
   const goneMoney = id => {
-    const d = D(), p = d.payments.find(x => x.id === id), b = bill(p.bill), v = ofVisit(b); before = JSON.stringify(state); unsend();
-    d.payments = d.payments.filter(x => x !== p); d.tasks = d.tasks.filter(t => t.payment !== id); d.close.ok[p.how] = false; b.done = 0; b.just = false; if (v?.status === 'done') v.status = 'unbilled';
+    const d = D(), p = d.payments.find(x => x.id === id), b = bill(p.bill), vs = onBill(b), back = vs.filter(v => v.status === 'done' && !v.pack); before = JSON.stringify(state); unsend();
+    d.payments = d.payments.filter(x => x !== p); d.tasks = d.tasks.filter(t => t.payment !== id); d.close.ok[p.how] = false; b.done = 0; b.just = false; (back.length ? back : vs.filter(v => v.status === 'done').slice(0, 1)).forEach(v => { v.status = 'unbilled'; });
     const said = `Removed ${p.how} ${peso(p.amount)} from ${whoPays(b)}, it never arrived`; d.log.unshift({ t: NOW, said, note: '', go: `checkout/${b.id}` });
     const was = before, tell = () => { toast(`${peso(p.amount)} is to pay again.`); before = was; };
     $('panel').close(); if (cur()?.id === b.id) { draw(); tell(); } else { next = tell; location.hash = `checkout/${b.id}`; }
   };
   const settleFree = () => { const b = cur(); if (needsName(b)) { pay.err = ['who', '']; return draw('payer'); } before = JSON.stringify(state); finishBill(b); after1('Finished.'); };
   // The menu price of these is only where it starts: the size, or the number of pieces, decides
-  const priceVisit = (n, more) => { const b = cur(), v = ofVisit(b), task = D().tasks.find(t => t.kind === 'unbilled' && t.visit === v.id); before = JSON.stringify(state); pay.got = null; Object.assign(v, more, { price: n }, v.full ? { full: n } : {}); if (task) task.price = n; };
-  document.addEventListener('click', e => { const x = e.target.closest?.('[data-count]'); if (x && !x.disabled) { const n = Math.max(1, Math.min(99, +x.dataset.count)); priceVisit(r2(serviceOf(ofVisit(cur())).price * n), { n }); draw(x.id); } });
+  const priceVisit = (v, n, more) => { const task = D().tasks.find(t => t.kind === 'unbilled' && t.visit === v.id); before = JSON.stringify(state); pay.got = null; Object.assign(v, more, { price: n }, v.full ? { full: n } : {}); if (task) task.price = n; };
+  document.addEventListener('click', e => { const x = e.target.closest?.('[data-count]'); if (x && !x.disabled) { const [id, many] = x.dataset.count.split(' '), v = visit(id), n = Math.max(1, Math.min(99, +many)); priceVisit(v, r2(serviceOf(v).price * n), { n }); draw(x.id); } });
   document.addEventListener('submit', e => {
-    if (e.target.id !== 'sized') return; e.preventDefault();
-    const n = r2(+$('size-n').value.replace(/[₱,\s]/g, '')), min = serviceOf(ofVisit(cur())).price, bad = !(n > 0) ? 'Type the price.' : n < min ? `The menu starts at ₱${plain(min)}. To go lower, use Discount.` : n > 1e6 ? 'That is more than ₱1,000,000. Check the number.' : '';
-    if (bad) { $('size-err').textContent = bad; $('size-n').setAttribute('aria-invalid', 'true'); return $('size-n').focus(); }
-    priceVisit(n); draw('size-n'); toast(`The price is now ${peso(n)}.`);
+    if (!e.target.dataset.sized) return; e.preventDefault();
+    const v = visit(e.target.dataset.sized), at = e.target.id.slice(5), n = r2(+$('size-n' + at).value.replace(/[₱,\s]/g, '')), min = serviceOf(v).price, bad = !(n > 0) ? 'Type the price.' : n < min ? `The menu starts at ₱${plain(min)}. To go lower, use Discount.` : n > 1e6 ? 'That is more than ₱1,000,000. Check the number.' : '';
+    if (bad) { $('size-err' + at).textContent = bad; $('size-n' + at).setAttribute('aria-invalid', 'true'); return $('size-n' + at).focus(); }
+    priceVisit(v, n); draw('size-n' + at); toast(`The price is now ${peso(n)}.`);
   });
-  const usePack = id => { const b = cur(), v = ofVisit(b); before = JSON.stringify(state); pay.got = null; if (id) { v.full = v.full || v.price; v.pack = id; v.price = 0; } else { v.pack = ''; v.full = 0; v.price = service(sidOf(v)).price * (v.n || 1); } draw('h1'); toast(id ? 'Using one package session.' : 'Back to the normal price.'); };
+  const usePack = (at, id) => { const v = visit(at); before = JSON.stringify(state); pay.got = null; if (id) { v.full = v.full || v.price; v.pack = id; v.price = 0; } else { v.pack = ''; v.full = 0; v.price = service(sidOf(v)).price * (v.n || 1); } draw('h1'); toast(id ? 'Using one package session.' : 'Back to the normal price.'); };
   const saveInvoice = (b = cur(), at = 'inv') => {
     const n = $(at).value.trim(), twice = n && Object.values(D().bills).find(x => x !== b && x.invoice === n);
     if (!n || twice) { $(at + '-err').textContent = n ? `Invoice ${n} is already used for ${whoPays(twice)}.` : 'Enter the number first.'; $(at).setAttribute('aria-invalid', 'true'); return $(at).focus(); }
@@ -1291,7 +1450,10 @@
     });
   };
   const moneyIn = (a, z, upTo) => between(a, z).flatMap(i => takings(i).filter(x => !upTo || i < z || x.t <= upTo));
-  const seenIn = (a, z, want) => between(a, Math.min(0, z)).flatMap(i => dayVisits(i).filter(want).map(v => ({ i, t: v.t, patient: v.patient, sub: v.service, amount: v.pack ? null : v.full || v.price, at: `data-visit="${v.id}"` })));
+  const seenIn = (a, z, want) => between(a, Math.min(0, z)).flatMap(i => dayVisits(i).filter(want).map(v => ({ i, v, t: v.t, patient: v.patient, sub: v.service, amount: v.pack ? null : v.full || v.price, at: `data-visit="${v.id}"` })));
+  const over1 = v => ['done', 'unbilled'].includes(v.status);
+  // One person counts once, even with two treatments
+  const treated = (a, z) => seenIn(a, z, v => over1(v) && (!v.group || partsOf(v).find(over1) === v)).map(x => { const v = x.v; if (!v.group) return x; const l = partsOf(v).filter(over1); return { ...x, sub: l.map(y => y.service).join(', '), amount: l.every(y => y.pack) ? null : l.reduce((s, y) => s + (y.pack ? 0 : y.full || y.price), 0) }; });
   const repName = (r = rep()) => {
     const [a, z] = spanOf(r), d = DATES[r.at], run = DATES[a].iso.slice(0, 7) === DATES[z].iso.slice(0, 7) ? `${DATES[a].n} to ${dm(z)}` : `${dm(a)} to ${dm(z)}`;
     if (r.by === 'day') return { title: r.at ? r.at === -1 ? 'Yesterday' : d.full.split(',')[0] : 'Today', sub: d.full.split(', ')[1], leaf: [dm(r.at).split(' ')[1], d.n] };
@@ -1329,7 +1491,7 @@
   const reports = () => {
     const r = rep(), [a, z] = spanOf(r), n = repName(), bs = buckets(), all = bs.flatMap(b => b.list), total = r2(sum(all)), vs = versus(total), wait = z >= 0 ? D().payments.filter(p => p.unchecked) : [];
     const prev = r.by === 'custom' ? 2 * a - z - 1 : r.by === 'month' ? a - DATES[Math.max(SPAN[0], a - 1)].n : a - 1, open = between(a, Math.min(-1, z)).filter(i => !DATES[i].shut), full = open.length ? Math.round(sum(moneyIn(open[0], open.at(-1))) / open.length) : 0;
-    const came = seenIn(a, z, v => ['done', 'unbilled'].includes(v.status)), none = seenIn(a, z, v => v.status === 'noshow'), packs = seenIn(a, z, v => v.status === 'done' && v.pack);
+    const came = treated(a, z), none = seenIn(a, z, v => v.status === 'noshow'), packs = seenIn(a, z, v => v.status === 'done' && v.pack);
     const stat = (name, n, cmd, f) => { const el = cmd && n ? 'button' : 'div'; return `<${el}${el === 'button' ? ` type="button" data-rp="${cmd}"` : ''} class="fig"><span>${name}</span><b>${up(n, f)}</b></${el}>`; };
     const ways = Object.keys(HOW).map((h, k) => [h, r2(sum(all.filter(p => p.how === h))), k + 1]).filter(w => w[1] > 0), sold = soldList(all).filter(s => s.amount > 0), most = sold[0]?.amount || 1, show = state.soldAll ? sold : sold.slice(0, 6);
     return `<div class="bar ahead reps">${r.up ? `<div class="crumb"><button class="btn plain" id="rep-up" data-rp="up">${icon('arrow-left')}${repName(r.up).title}</button></div>` : ''}<div class="popper pick"><div class="when ${n.title.length > 13 ? 'long' : ''}"><span class="leaf ${isNaN(n.leaf[1]) ? 'word' : ''}" aria-hidden="true"><b>${n.leaf[0]}</b><span>${n.leaf[1]}</span></span><div><h1 tabindex="-1" id="h1"><span class="sr">Reports, </span>${n.title}</h1><p>${n.sub}</p></div></div><button id="pickrep" data-pop="rep" aria-haspopup="true" aria-expanded="${pop === 'rep'}" aria-label="Choose another ${r.by === 'custom' ? 'range of days' : r.by}">${icon('chevron-down')}</button>${pop === 'rep' ? `<div class="pop" role="group" aria-label="Choose dates">${repPick()}</div>` : ''}</div>
@@ -1339,7 +1501,17 @@
         <div class="figs">${r.by === 'day' || a === z ? stat('Payments', all.length, 'all', 'n') : stat('Average day', full)}${stat('Patients treated', came.length, 'came', 'n')}${stat('Package sessions', packs.length, 'packs', 'n')}${stat('No-shows', none.length, 'none', 'n')}</div></div>
         ${state.asTable ? asTable(bs) : chart(bs)}<button class="btn plain swap" id="swap" data-rp="table">${icon(state.asTable ? 'chart-column' : 'list')}${state.asTable ? 'Show the chart' : 'Show as a table'}</button></section>
       ${all.length ? `<div class="grid halves"><section class="card"><h2>How people paid</h2><div class="split" aria-hidden="true">${ways.map(([, x, k]) => `<span class="w${k}" style="flex:${x}"></span>`).join('')}</div><ul class="mlist">${ways.map(([h, x, k]) => `<li><button type="button" class="mline" data-rp="way ${h}"><i class="w${k}"></i><span>${h}</span><small>${Math.round(x / total * 100) || '<1'}%</small><b>${up(x)}</b>${icon('chevron-right')}</button></li>`).join('')}</ul></section>
-      <section class="card"><h2>What sold</h2><ul class="sold">${show.map((s, k) => `<li><button type="button" data-rp="sold ${esc(s.name)}"><span class="mark">${icon(s.icon)}</span><span class="nm">${esc(s.name)}</span><small>${s.n || ''}</small><b>${up(s.amount)}</b><span class="track" style="--v:${s.amount / most * 100}%;--d:${k * 60}ms"><i></i></span>${icon('chevron-right')}</button></li>`).join('')}</ul>${sold.length > 6 ? `<button class="btn soft wide" id="soldall" data-rp="soldall">${state.soldAll ? 'Show less' : `Show all ${sold.length}`}</button>` : ''}</section></div>` : ''}${practice()}`;
+      <section class="card"><h2>What sold</h2><ul class="sold">${show.map((s, k) => `<li><button type="button" data-rp="sold ${esc(s.name)}"><span class="mark">${icon(s.icon)}</span><span class="nm">${esc(s.name)}</span><small>${s.n || ''}</small><b>${up(s.amount)}</b><span class="track" style="--v:${s.amount / most * 100}%;--d:${k * 60}ms"><i></i></span>${icon('chevron-right')}</button></li>`).join('')}</ul>${sold.length > 6 ? `<button class="btn soft wide" id="soldall" data-rp="soldall">${state.soldAll ? 'Show less' : `Show all ${sold.length}`}</button>` : ''}</section></div>` : ''}${learnCards(a, z)}${practice()}`;
+  };
+  // Marketing: what makes people book. One booking counts once, even with several treatments.
+  const SRC = { Referral: 'users', Facebook: 'thumbs-up', Instagram: 'camera', 'Google Maps': 'map-pin', 'Walk-in': 'footprints' };
+  const cameBy = (a, z) => { const l = seenIn(a, z, v => partsOf(v)[0] === v); return [...SOURCES, ''].map(n => { const s = l.filter(x => (x.v.from || '') === n); return { n, l: s, worth: r2(s.flatMap(x => partsOf(x.v)).reduce((t, v) => t + (v.status === 'done' && !v.pack ? v.price : 0), 0)) }; }).filter(s => s.l.length).sort((x, y) => y.l.length - x.l.length); };
+  const middle = l => { const s = [...l].sort((a, b) => a - b); return s[s.length >> 1]; }; // the usual time: one forgotten End does not spoil it
+  const timesOf = (a, z) => { const m = {}; seenIn(a, z, v => over1(v) && v.took).forEach(x => { (m[x.v.service] ||= []).push(x); }); return Object.entries(m).map(([n, l]) => ({ n, l, plan: l[0].v.len, usual: middle(l.map(x => x.v.took)) })).sort((x, y) => y.l.length - x.l.length || x.n.localeCompare(y.n)); };
+  const learnCards = (a, z) => {
+    const src = cameBy(a, z), all = src.reduce((t, s) => t + s.l.length, 0), top = src[0]?.l.length || 1, tm = timesOf(a, z), long = Math.max(1, ...tm.map(t => Math.max(t.usual, t.plan))), few = state.timeAll ? tm : tm.slice(0, 6); if (!all) return '';
+    return `<div class="grid halves learn"><section class="card" id="cameby"><h2>How they booked</h2><ul class="sold src">${src.map((s, k) => `<li><button type="button" data-rp="from ${s.n}"><span class="mark">${icon(SRC[s.n] || 'users')}</span><span class="nm">${s.n || 'Not asked'}<em>${s.worth ? `${whole(s.worth)} in treatments` : 'Nothing paid yet'}</em></span><small>${Math.round(s.l.length / all * 100) || '<1'}%</small><b>${up(s.l.length, 'n')}</b><span class="track" style="--v:${s.l.length / top * 100}%;--d:${k * 60}ms"><i></i></span>${icon('chevron-right')}</button></li>`).join('')}</ul></section>
+      <section class="card" id="howlong"><h2>How long treatments take</h2>${tm.length ? `<ul class="sold src">${few.map((t, k) => { const by = t.usual - t.plan; return `<li><button type="button" data-rp="time ${esc(t.n)}"><span class="mark">${icon('clock')}</span><span class="nm">${esc(t.n)}<em>${t.plan} min planned</em></span><small class="${by > t.plan * .1 ? 'late' : ''}">${by > 0 ? '+' : by < 0 ? '−' : ''}${by ? Math.abs(by) : 'on time'}</small><b>${t.usual} min</b><span class="track plan" style="--v:${t.usual / long * 100}%;--m:${t.plan / long * 100}%;--d:${k * 60}ms"><i></i></span>${icon('chevron-right')}</button></li>`; }).join('')}</ul>${tm.length > 6 ? `<button class="btn soft wide" id="timeall" data-rp="timeall">${state.timeAll ? 'Show less' : `Show all ${tm.length}`}</button>` : ''}` : '<p class="note">Nobody has finished a treatment yet.</p>'}</section></div>`;
   };
   // Numbers climb with the bars. The final number is always there for screen readers, and a timer makes sure it is reached.
   const climb = () => {
@@ -1362,13 +1534,13 @@
   const openRows = (title, rows, all, top) => {
     lister = { title, rows, all }; const days = [...new Set(rows.map(x => x.i))].sort((a, b) => b - a), some = []; let n = 0;
     for (const i of days) { if (!all && n > 80) break; const l = rows.filter(x => x.i === i).sort((a, b) => b.t - a.t); n += l.length; some.push([i, l]); }
-    $('panel').innerHTML = `<div class="panel" data-list>${panelHead(esc(title))}<div class="pbody"><div class="ptotal first"><span>${plural(rows.length, rows[0]?.sub ? 'visit' : 'payment')}</span>${rows[0]?.sub ? '' : `<b>${peso(sum(rows))}</b>`}</div>${some.map(([i, l]) => `<h3 class="dayh">${i ? DATES[i].full : 'Today'}</h3><ul class="lines">${l.map(x => { const el = x.at.startsWith('href') ? 'a' : 'button'; return `<li><${el} class="line person" ${x.at}>${face(x.patient === 'No name' ? '' : x.patient)}<span class="what"><strong>${esc(x.patient)}</strong><small>${esc(x.sub || x.items.map(y => y.name).join(', '))}</small></span><span class="amt">${x.amount === null ? 'Package' : money(x.part ?? x.amount)}</span>${icon('chevron-right')}</${el}></li>`; }).join('')}</ul>`).join('')}${n < rows.length ? `<button class="btn big" data-rp="more">Show all ${rows.length}</button>` : ''}</div></div>`;
+    $('panel').innerHTML = `<div class="panel" data-list>${panelHead(esc(title))}<div class="pbody"><div class="ptotal first"><span>${plural(rows.length, rows[0]?.sub ? 'visit' : 'payment')}</span>${rows[0]?.sub ? '' : `<b>${peso(sum(rows))}</b>`}</div>${some.map(([i, l]) => `<h3 class="dayh">${i ? DATES[i].full : 'Today'}</h3><ul class="lines">${l.map(x => { const el = x.at.startsWith('href') ? 'a' : 'button'; return `<li><${el} class="line person" ${x.at}>${face(x.patient === 'No name' ? '' : x.patient)}<span class="what"><strong>${esc(x.patient)}</strong><small>${esc(x.sub || x.items.map(y => y.name).join(', '))}</small></span><span class="amt">${x.say || x.amount === null ? x.say || 'Package' : money(x.part ?? x.amount)}</span>${icon('chevron-right')}</${el}></li>`; }).join('')}</ul>`).join('')}${n < rows.length ? `<button class="btn big" data-rp="more">Show all ${rows.length}</button>` : ''}</div></div>`;
     show(true); $('panel').scrollTop = top || 0;
   };
   const listed = open => { const from = $('panel').open && $('panel').querySelector('[data-list]') && lister, top = $('panel').scrollTop; open(); if (from) { from.top = top; lister = from; $('panel').querySelector('.pbody').insertAdjacentHTML('afterbegin', `<button class="btn plain tolist" data-rp="list">${icon('arrow-left')}${esc(from.title)}</button>`); } };
   const repDo = text => {
     const [cmd, ...rest] = text.split(' '), arg = rest.join(' '), r = rep(), [a, z] = spanOf(r), n = repName(), all = () => moneyIn(a, z);
-    const to = (x, id) => { state.rep = x; pop = ''; first1 = null; grow = true; state.soldAll = false; draw(id); };
+    const to = (x, id) => { state.rep = x; pop = ''; first1 = null; grow = true; state.soldAll = state.timeAll = false; draw(id); };
     if (cmd === 'by') { const at = Math.max(SPAN[0], Math.min(0, r.by === arg ? r.at ?? 0 : arg === 'day' && a <= 0 && z >= 0 ? 0 : r.by === 'custom' ? z : Math.min(0, z))); to({ by: arg, at }, 'by-' + arg); }
     if (cmd === 'go') { const d = +arg, k = z - a + 1; let x; if (r.by === 'custom') { const s = Math.min(d * k, -z); x = { by: 'custom', from: a + s, to: z + s }; } else x = { by: r.by, at: Math.min(0, d > 0 ? z + 1 : r.by === 'week' ? a - 7 : a - 1) }; to(x, d > 0 ? 'rep-next' : 'rep-prev'); if ($('rep-next').disabled && d > 0) $('rep-prev').focus({ preventScroll: true }); }
     if (cmd === 'month') to({ by: 'month', at: +arg }, 'pickrep');
@@ -1383,9 +1555,12 @@
     if (cmd === 'way') openRows(`${arg}, ${n.title}`, all().filter(p => p.how === arg));
     if (cmd === 'sold') openRows(`${arg}, ${n.title}`, all().flatMap(p => p.items.filter(x => x.name === arg).map(x => ({ ...p, amount: x.amount }))));
     if (cmd === 'all') openRows(`Payments, ${n.title}`, all());
-    if (cmd === 'came') openRows(`Patients treated, ${n.title}`, seenIn(a, z, v => ['done', 'unbilled'].includes(v.status)));
+    if (cmd === 'came') openRows(`Patients treated, ${n.title}`, treated(a, z));
     if (cmd === 'packs') openRows(`Package sessions, ${n.title}`, seenIn(a, z, v => v.status === 'done' && v.pack));
     if (cmd === 'none') openRows(`No-shows, ${n.title}`, seenIn(a, z, v => v.status === 'noshow'));
+    if (cmd === 'from') openRows(`${arg || 'Not asked'}, ${n.title}`, cameBy(a, z).find(s => s.n === arg).l);
+    if (cmd === 'time') openRows(`${arg}, ${n.title}`, timesOf(a, z).find(t => t.n === arg).l.map(x => ({ ...x, sub: `${staff(x.v.who).short}, ${x.v.len} min planned`, say: `${x.v.took} min` })));
+    if (cmd === 'timeall') { state.timeAll = !state.timeAll; draw('timeall'); }
     if (cmd === 'more') openRows(lister.title, lister.rows, 1, $('panel').scrollTop);
     if (cmd === 'list') openRows(lister.title, lister.rows, lister.all, lister.top);
     if (cmd === 'buy') listed(() => { const [i, id] = rest, x = D().shop[i].find(x => x.id === id), p = byName(x.patient); $('panel').innerHTML = `<div class="panel">${panelHead(esc(x.name))}<div class="pbody">${facts([['Patient', esc(x.patient)], ['When', `${DATES[i].full}, ${clock(x.t)}`], ['Paid', money(x.price), 1], ['How', x.how]])}${p ? `<div class="links"><a class="btn" href="#patients/${p.id}">Patient page</a></div>` : ''}</div></div>`; show(true); });
@@ -1639,7 +1814,7 @@
   const becomes = (as, home) => {
     state.role = as; pop = ''; trail = []; hideToast(); $('menu').close(); $('panel').close(); keepIn(as);
     // Someone who treats finished a patient: whoever takes the money hears about it
-    const n = state.news && visit(state.news), hear = !care() && n && n.status === 'unbilled' && page()[0] !== 'close' ? () => toast(`${n.patient} is finished. ${peso(want(bill(n.id)))} to pay.`, `checkout/${n.id}`, 1) : null; if (!care()) state.news = '';
+    const n = state.news && visit(state.news), hear = !care() && n && n.status === 'unbilled' && !waits(n) && page()[0] !== 'close' ? () => toast(`${n.patient} is finished. ${peso(want(bill(n.id)))} to pay.`, `checkout/${n.id}`, 1) : null; if (!care()) state.news = '';
     const to = home ? role().pages[0] : page()[0];
     if (to !== location.hash.slice(1).split('/')[0]) { next = hear; location.hash = to; } else hear && setTimeout(hear);
     if (home && as !== 'owner') state.date = 0;
@@ -1660,7 +1835,7 @@
     sale: () => newSale(),
     discard: () => { before = JSON.stringify(state); const was = before; delete D().bills[cur().id]; next = () => { toast('Sale discarded.'); before = was; }; location.hash = 'checkout'; },
     discount: () => openOff(),
-    nodiscount: () => { before = JSON.stringify(state); const b = cur(), v = ofVisit(b); if (b.off.state === 'ok' && v && !v.pack && v.full) v.price = v.full; b.off = null; pay.got = null; draw('h1'); toast('Discount removed.'); },
+    nodiscount: () => { before = JSON.stringify(state); const b = cur(); if (b.off.state === 'ok') onBill(b).forEach(v => { if (!v.pack && v.full) v.price = v.full; }); b.off = null; pay.got = null; draw('h1'); toast('Discount removed.'); },
     fullprice: () => { before = JSON.stringify(state); const b = cur(), t = asked(b); D().tasks = D().tasks.filter(x => x !== t); pay.got = null; draw('h1'); toast('Discount request withdrawn.'); },
     settle: () => settleFree(),
     signout: () => { state.in = 0; pop = who = pin = ''; tries = TRIES; trail = []; hideToast(); $('menu').close(); $('panel').close(); keepIn(''); draw(); $('h1').focus({ preventScroll: true }); scrollTo(0, 0); },
@@ -1680,7 +1855,9 @@
     edit: () => openPerson(person(pid())),
     sign: () => { before = JSON.stringify(state); const p = person(pid()); p.signed = true; after1(`${p.name} signed the privacy notice.`); },
     history: () => { state.history = !state.history; draw('history'); },
-    retreat: () => { bk.find = ''; bk.cat = ''; setBook({ sid: '' }, 'bk-service'); },
+    addtreat: () => { bk.find = ''; bk.cat = ''; bk.err = ''; bk.pick = items().length; drawBook('bk-service'); $('bk-pick').scrollIntoView({ block: 'nearest', behavior: quiet() ? 'instant' : 'smooth' }); },
+    nophoto: () => { pay.photo = ''; draw('ph-pay'); },
+    nopick: () => { bk.pick = null; bk.find = ''; bk.err = ''; drawBook('bk-add'); },
     change: () => { bk.name = ''; bk.known = false; bk.phone = ''; drawBook('bk-name'); },
     close: () => $('panel').close(),
     'close-menu': () => $('menu').close(),
@@ -1695,8 +1872,8 @@
     if ((e.target.id === 'panel' && !bk) || e.target.id === 'menu') return e.target.close(); // tap outside
     const b = e.target.closest('button,a'), out = pop && pop !== 'bkday' && !e.target.closest('.pop,[data-pop]');
     if (out) shutPop();
-    if (!b) { if (out) return; const c = e.target.closest('.col'), t = c && timeAt(c, e); if (t) bk && bk.mode !== 'walkin' ? setBook({ day: state.date, t, who: bk.sid && !service(bk.sid).who.includes(c.dataset.col) ? bk.who : c.dataset.col }) : openBook({ mode: 'new', day: state.date, t, who: c.dataset.col }); return; }
-    const { do: act, task, visit: vis, settle: how, day, date, status, move, cancel, known, slot: sl, copy: cp, yes, filter, longer, bookfor, rm, add, put, qty, got, payer, usepack, sell, redo, pop: small, mon: turn, bkday, only, as, who: w1, key: k1, see, spot, ways, jump, gone, okoff, bought, bought1, rp, rep: rday } = b.dataset;
+    if (!b) { if (out) return; const c = e.target.closest('.col'), t = c && timeAt(c, e); if (t) bk ? bk.mode !== 'join' && setBook({ day: state.date, t, who: bk.sid && !service(bk.sid).who.includes(c.dataset.col) ? bk.who : c.dataset.col }) : openBook({ mode: 'new', day: state.date, t, who: c.dataset.col }); return; }
+    const { do: act, task, visit: vis, settle: how, day, date, status, move, cancel, known, slot: sl, copy: cp, yes, filter, longer, bookfor, rm, add, put, qty, got, payer, usepack, sell, redo, pop: small, mon: turn, bkday, only, as, who: w1, key: k1, see, spot, ways, jump, gone, okoff, bought, bought1, rp, rep: rday, more1 } = b.dataset;
     if (b.dataset.tour) startTour(+b.dataset.tour);
     else if (b.dataset.hello) b.dataset.hello === 'x' ? $('hello').close() : hello(+b.dataset.hello);
     else if (rp) repDo(rp);
@@ -1728,21 +1905,24 @@
     else if (qty) { const [i, n] = qty.split(' ').map(Number), l = cur().items; before = JSON.stringify(state); l[i].qty += n; pay.got = null; if (!l[i].qty) { l.splice(i, 1); draw('h1'); toast('Removed from the bill.'); } else draw(); }
     else if (got) { pay.got = plain(+got); pay.err = ''; draw(); document.querySelector(`[data-got="${got}"]`)?.focus({ preventScroll: true }); }
     else if (payer) { cur().patient = person(payer).name; pay.err = ''; draw('h1'); }
-    else if (usepack !== undefined) usePack(usepack);
+    else if (usepack !== undefined) usePack(...usepack.split(' '));
     else if (sell) newSale(person(sell).name);
     else if (longer) openMore(...longer.split(' '));
     else if (bookfor) { const [id, sid = ''] = bookfor.split(' '), p = person(id); openBook({ mode: 'new', day: 0, name: p.name, phone: p.phone, known: true, sid }); }
     else if (date && +date === state.date && !state.date && $('cal') && !pop) toNow(1);
-    else if (date) { const inPop = !!b.closest('.pop'); pop = ''; state.only = ''; state.date = +date; draw(inPop ? 'pickday' : b.id); if (!$(b.id)?.matches(':enabled')) $('d' + date)?.focus({ preventScroll: true }); if (bk && bk.mode !== 'walkin' && +date >= 0) setBook({ day: +date }); }
+    else if (date) { const inPop = !!b.closest('.pop'); pop = ''; state.only = ''; state.date = +date; draw(inPop ? 'pickday' : b.id); if (!$(b.id)?.matches(':enabled')) $('d' + date)?.focus({ preventScroll: true }); if (bk && bk.mode !== 'join' && +date >= 0) setBook({ day: +date }); }
     else if (status) setStatus(...status.split(' '));
-    else if (move) { const v = visit(move); openBook({ mode: 'move', id: move, name: v.patient, known: true, sid: sidOf(v), who: v.who, day: dayOf(move) }); }
+    else if (move) openBook({ mode: 'move', id: move, name: visit(move).patient, known: true, day: dayOf(move) });
+    else if (more1) { const v = visit(more1), l = partsOf(v), end = Math.max(...l.map(x => x.t + x.len)), day = dayOf(more1); openBook({ mode: 'join', join: v.id, name: v.patient, phone: v.phone || '', known: true, day, t: day || end >= NOW ? end : null }); }
+    else if (b.dataset.retreat) { bk.find = ''; bk.cat = ''; bk.err = ''; if (items().length > 1) { bk.pick = +b.dataset.retreat; drawBook('bk-service'); } else setBook({ sid: '', pick: null }, 'bk-service'); }
+    else if (b.dataset.untreat) { const l = items().filter((_, k) => k !== +b.dataset.untreat); setBook({ ...l[0], more: l.slice(1), pick: null }, 'bk-service'); }
     else if (redo) { const v = visit(redo); openBook({ mode: 'new', day: 0, name: v.patient, phone: v.phone || byName(v.patient)?.phone || '', known: true, sid: sidOf(v) }); }
-    else if (cancel) cancelVisit(cancel);
+    else if (cancel) cancelVisit(...cancel.split(' '));
     else if (known) { const p = person(known); bk.name = p.name; bk.phone = p.phone; bk.known = true; bk.err = ''; drawBook('bk-service'); }
     else if (sl) { const [d, t, w] = sl.split(' '); setBook({ day: +d, t: +t, who: w }, 'bk-save'); }
     else if (cp) copyFor(cp);
     else if (rm) { rmOpen = rm; again('o-' + rm); }
-    else if (yes) { visit(yes).status = 'booked'; rmOpen = toRemind().sort((a, b) => a.t - b.t)[0]?.id || yes; again('r-' + rmOpen); }
+    else if (yes) { partsOf(visit(yes)).forEach(v => { v.status = 'booked'; }); rmOpen = toRemind().sort((a, b) => a.t - b.t)[0]?.id || yes; again('r-' + rmOpen); }
     else if (day) { state.day = day; DO.reset(); $('day-' + day)?.focus({ preventScroll: true }); }
     else if (how) {
       const t = D().tasks.find(x => x.id === openId), k = TASK[t.kind], note = $('note')?.value.trim() || '';
@@ -1770,6 +1950,6 @@
   $('menu').addEventListener('close', () => { if (pop === 'role') shutPop(); });
   addEventListener('hashchange', e => { if (tour && !tour.nav && !tour.touched && !tour.used) return endTour(); if (tour) { tour.nav = 0; tour.came = page()[0]; } const was = new URL(e.oldURL).hash.slice(1) || role().pages[0]; const to = location.hash.slice(1), at = trail.indexOf(to); if (at >= 0) trail = trail.slice(0, at); else if (!to.includes('/')) trail = []; else if (was !== to) trail.push(was); hideToast(); resume = null; state.see = ''; $('menu').close(); $('panel').close(); draw(); state.history = false; pay = { how: 'Cash', got: null, ref: '', seen: false, err: '' }; scrollTo(0, 0); if ($('cal') && !bk) state.date ? 0 : toNow(); ($('q') && wide() ? $('q') : $('h1')).focus({ preventScroll: true }); if (next) { const go = next; next = null; go(); } });
 
-  const start = old => { if (old?.data?.close && old.data.days?.[SPAN[0]] && old.data.shop && old.data.online) { state = old; if (!ROLES[state.role]) state.role = 'owner'; setClock(state.day); } else { let as = new URLSearchParams(location.search).get('as'); try { as ||= sessionStorage.getItem('mb-as'); } catch {} if (ROLES[as]) { state.role = as; state.in = 1; } } draw(); };
+  const start = old => { if (old?.data?.made === 2 && old.data.days?.[SPAN[0]] && old.data.shop && old.data.online) { state = old; if (!ROLES[state.role]) state.role = 'owner'; setClock(state.day); } else { let as = new URLSearchParams(location.search).get('as'); try { as ||= sessionStorage.getItem('mb-as'); } catch {} if (ROLES[as]) { state.role = as; state.in = 1; } } draw(); };
   window.claude?.hot?.ready ? window.claude.hot.ready(start) : start();
 }
