@@ -21,6 +21,7 @@ const GUIDE = {
         { at: '.day', free: 1, h: 'All of today’s appointments', p: 'Everyone booked for today. Tap a name to see the treatment and whether it is paid.' },
         { at: '#t-look', tap: 1, press: '#t-look [aria-pressed=false]', h: 'Schedule or List', p: 'Schedule shows which patient is with which staff member. List shows who comes next. Tap the other one to try it.' },
         { at: '.overview .tally', free: 1, h: 'How many are done or waiting', p: 'Tap a number to see only those patients. Tap it again to see everyone.' },
+        { at: '.fordesk', free: 1, h: 'Ask the front desk to call', p: 'Has somebody messaged you? Choose the patient and write what it is about. You see here when it is done.' },
         { at: '.cash', free: 1, h: 'Money today', p: 'The big number is money the clinic has received. Orange means somebody must check that it arrived. Red means not paid yet.' },
       ] },
       { id: 'yes', part: 0, icon: 'tag', title: 'Approve or decline a request', line: 'Discounts, refunds and other requests', end: 'Your answer goes to the front desk right away.', steps: [
@@ -92,7 +93,9 @@ const GUIDE = {
         { at: '[data-visit="v8"]', free: 1, h: 'Move somebody to another time', p: 'On the calendar, drag the appointment up, down or to another person. On a phone, hold it for a moment first.' },
         { at: '#week', free: 1, h: 'Choose another day', p: 'Tap a day to open it. You can also drag an appointment onto a day, wait for the day to open, and drop it.' },
         { at: '#count', free: 1, h: 'See only some patients', p: 'Tap here to see, for example, only the patients who are waiting.' },
-        { at: '.ready', free: 1, h: 'Patients who can pay now', p: 'When a treatment is finished, the patient’s name appears here. Tap the name to take the payment.' },
+        { at: '.tools .seg', free: 1, h: 'By person or by room', p: 'The calendar can have one column for each person, or one for each room. On a phone, tap Calendar first.' },
+        { at: '.calls', free: 1, h: 'Notes from the owner', p: 'The owner asks you to call somebody, or has changed a booking. Tap the name, call, then tap I have called.' },
+        { at: '.ready:not(.calls):not(.web)', free: 1, h: 'Patients who can pay now', p: 'When a treatment is finished, the patient’s name appears here. Tap the name to take the payment.' },
       ] },
       { id: 'arrive', part: 0, icon: 'door-open', title: 'A patient arrives', line: 'Check in, change the time, or did not come', end: 'Now the person doing the treatment knows the patient is here.', steps: [
         { on: 'appointments', at: '[data-visit="v8"]', tap: 1, until: '#panel[open]', h: 'Camille has just arrived', p: 'Camille has an appointment at 2:00 PM. Tap the name.' },
@@ -113,8 +116,8 @@ const GUIDE = {
       ] },
       { id: 'book', part: 1, icon: 'calendar-plus', title: 'Book an appointment', line: 'For a call, a message or a walk-in', end: 'The app shows only free times, so nobody is booked twice.', steps: [
         { on: 'appointments', at: '#new', tap: 1, until: '#bk-name', h: 'Bea calls the clinic', p: 'Bea would like a facial today. Tap New appointment.' },
-        { at: '#bk-name', tap: 1, type: 'Bea', until: '[data-known="p1"]', h: 'Who is it?', p: 'Type Bea. You can also type a mobile number.' },
-        { at: '[data-known="p1"]', tap: 1, until: '#panel [data-do="change"]', h: 'Bea has been here before', p: 'Tap the name. The app already has the mobile number, so you do not need to ask for it.' },
+        { at: '#bk-name', tap: 1, type: 'Bea', until: '#bk-found .typed [data-known="p1"]', h: 'Who is it?', p: 'Type Bea. You can also open the list and choose, or type a mobile number.' },
+        { at: '#bk-found [data-known="p1"]', tap: 1, until: '#panel [data-do="change"]', h: 'Bea has been here before', p: 'Tap the name. The app already has the mobile number, so you do not need to ask for it.' },
         { at: '#bk-pick', let: '#bk-pick button', press: '#bk-u0', tap: 1, until: '#panel [data-slot]', h: 'Which treatment?', p: 'Bea always has the Basic Facial, so it is on top. Tap it. For anything else, search or open a group.' },
         { at: '#bk-add', h: 'More than one treatment?', p: 'Tap here to add, for example, underarm laser after jaw Botox. The app plans them back to back and makes one bill.' },
         { at: '#panel [data-slot]', tap: 1, h: 'The first free time', p: 'Joy is free at this time. Tap it. The app always leaves 15 minutes between two patients.' },
@@ -129,15 +132,15 @@ const GUIDE = {
         { at: '#off-go', tap: 1, gone: '#panel[open]', h: 'Ask the owner', p: 'Tap this button. The owner sees your question right away.' },
         { at: '.till', free: 1, keep: 1, h: 'Trisha can already pay', p: 'Take the lower price now. If the owner says no, the app shows how much Trisha still has to pay.' },
       ] },
-      { id: 'remind', part: 2, icon: 'message-circle', title: 'Remind tomorrow’s patients', line: 'The app writes the messages, you send them', end: 'Patients who get a reminder forget their appointment less often.', steps: [
+      { id: 'remind', part: 2, icon: 'message-circle', title: 'Remind tomorrow’s patients', line: 'The app writes the messages, you send them on WhatsApp', end: 'Patients who get a reminder forget their appointment less often.', steps: [
         { on: 'appointments', at: '#remind', tap: 1, until: '#rm-text', h: '6 patients to remind', p: 'They all have an appointment tomorrow. Tap Reminders.' },
         { at: '#rm-text', free: 1, keep: 1, h: 'The message is ready', p: 'The name, day and time are already in it. You can change the words.' },
-        { at: '#panel [data-copy="w49"]', tap: 1, h: 'Copy it and send it', p: 'Tap Copy message, then paste it in Viber, Messenger or a text to the patient.' },
+        { at: '#panel [data-wa="w49"]', tap: 1, h: 'Send it', p: 'Mariel agreed to WhatsApp messages, so tap Send on WhatsApp. For anybody who has not agreed, call or ask first.' },
         { at: '#panel .remind li:has(#o-w50)', free: 1, keep: 1, h: 'Mika has not confirmed yet', p: 'When Mika answers yes, open the name here and tap They said yes.' },
       ] },
       { id: 'people', part: 2, icon: 'users', title: 'Patients and packages', line: 'New patients, and who to call', end: 'Call before a package ends, so the patient does not lose a paid session.', steps: [
         { on: 'patients', at: '.search', free: 1, h: 'Search for a patient', p: 'Type part of the name or the mobile number.' },
-        { at: '#addp', free: 1, h: 'Add a new patient', p: 'You need a name and a mobile number. Ask the patient to read and sign the privacy notice.' },
+        { at: '#addp', free: 1, h: 'Add a new patient', p: 'You need a name and a mobile number. Ask if reminders on WhatsApp are fine, and let the patient sign the privacy notice.' },
         { at: '#f-call', tap: 1, until: 'a[href="#patients/p12"]', h: 'Patients to call', p: 'Their paid sessions end soon, or it is time for their next visit. Tap To call.' },
         { at: 'a[href="#patients/p12"]', tap: 1, until: '.bar.who', h: 'Mariel still has a paid session', p: 'It has to be used before 10 January. Tap the name.' },
         { at: '.punch', free: 1, h: 'Sessions already paid for', p: 'Each circle is one session. After a visit, the app ticks one off, so you do not have to count.' },
@@ -192,7 +195,7 @@ const GUIDE = {
         { at: '.signed li:first-child', h: 'Your note is saved', p: 'Your name and today’s date are under it. If something was wrong, add a new note.' },
       ] },
       { id: 'find', part: 1, icon: 'users', title: 'Find a patient', line: 'Past visits and packages', end: 'Everything about one patient is on one page.', steps: [
-        { on: 'patients', at: '.search', free: 1, h: 'Search for a patient', p: 'Type part of the name or the mobile number.' },
+        { on: 'patients', at: '.search', free: 1, h: 'Search for a patient', p: 'Type part of the name. Mobile numbers stay with the front desk.' },
         { at: '#f-today', free: 1, back: '#f-all', h: 'Only today’s patients', p: 'Tap Booked today to see everyone who has an appointment today.' },
         { at: 'a[href="#patients/p14"]', tap: 1, until: '.bar.who', h: 'Open a patient’s page', p: 'Nina bought a package. Tap the name.' },
         { at: '.punch', free: 1, h: 'Sessions already paid for', p: 'Each circle is one session. When you tap End treatment, the app ticks one off for you.' },
@@ -236,7 +239,7 @@ const GUIDE = {
         { at: '.mine', did: 1, h: 'Camille is with you again', p: 'Undo took it back. When you have really finished, tap End treatment again.' },
       ] },
       { id: 'find', part: 1, icon: 'users', title: 'Find a patient', line: 'Past visits and packages', end: 'Everything you need about one patient is on one page.', steps: [
-        { on: 'patients', at: '.search', free: 1, h: 'Search for a patient', p: 'Type part of the name or the mobile number.' },
+        { on: 'patients', at: '.search', free: 1, h: 'Search for a patient', p: 'Type part of the name. Mobile numbers stay with the front desk.' },
         { at: '#f-today', free: 1, back: '#f-all', h: 'Only today’s patients', p: 'Tap Booked today to see everyone who has an appointment today.' },
         { at: 'a[href="#patients/p14"]', tap: 1, until: '.bar.who', h: 'Open a patient’s page', p: 'Nina bought a package. Tap the name.' },
         { at: '.punch', free: 1, h: 'Sessions already paid for', p: 'Each circle is one session. When you tap End treatment, the app ticks one off for you.' },
