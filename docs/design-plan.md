@@ -2,7 +2,7 @@
 
 How the app should look, behave and speak, and why. Read this before changing a screen.
 
-Everything in the practice version is made up. Numbers such as the discount limit are examples, not a real clinic's rules.
+The treatments and prices in the practice version come from the clinic's printed menu. Patients, staff, visits and payments are made up, and numbers such as the discount limit are examples.
 
 ## The idea
 
@@ -115,11 +115,20 @@ Taps, menus and moving through the guide are silent. Only a result is heard: som
 - It can be used with a keyboard, and the text is easy to read.
 - `checks/run.sh` passes.
 
+## The menu
+About 85 treatments in 16 groups, 29 packages of 5 or 10 sessions, and the year-end offers. They live in one list, `MENU` in `prototype/data.js`, so a price is changed in one place.
+
+- **Choosing a treatment:** what this patient usually has comes first. Then search, or open a group.
+- **Some prices are only a start.** A tattoo or a scar depends on its size, so the front desk types the final price on the bill. Going below the menu price is a discount. A pimple injection is counted by the piece.
+- **A year-end offer can hold more than one thing.** Each treatment in it gets its own punch card, and so do the free LED sessions.
+- **Doctor's treatments need an assessment and a signed consent first.** The booking says so, and patients cannot book them online.
+- **Not on the menu, so still a guess:** the consultation fee, most durations, who does which treatment, which machine it needs, how long a package stays valid, and products.
+
 ## Online booking
 
 Patients book from one link. The clinic puts that link on its Google Maps profile, and it also works on Facebook, Instagram and Viber.
 
-- **The patient** chooses a treatment, a day and a time, then types a name and a mobile number. No account, no password, no payment.
+- **The patient** chooses a group, a treatment, a day and a time, then types a name and a mobile number. No account, no password, no payment.
 - **Only times that really work are shown.** The right person, room and machine must all be free, at least two hours from now and up to four weeks ahead.
 - **The time is kept straight away, but it waits for a yes.** It arrives at the front desk as "Booked online" and "Not confirmed". One button confirms it and copies a message for the patient.
 - **The patient never learns anything about other patients,** or whether their own number is already on file. Only the front desk sees that.
