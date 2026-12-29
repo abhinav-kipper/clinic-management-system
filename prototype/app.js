@@ -16,6 +16,7 @@
     ['checkout', 'Checkout', 'receipt'],
     ['close', 'Daily close', 'wallet'],
     ['reports', 'Reports', 'chart-column'],
+    ['online', 'Online booking', 'globe'],
     ['guide', 'Guide', 'book-open'], // reached from its own link above the person button
   ];
   const STATUS = {
@@ -26,7 +27,7 @@
   // One app. The login decides which pages and buttons a person has; the first page is where they land.
   const ROLES = {
     // who: the name on the sign-in page
-    owner: { who: 'Owner', name: 'Owner', icon: 'store', note: 'Sees everything, approves, closes the day', as: 'Owner', pages: ['today', 'appointments', 'patients', 'checkout', 'close', 'reports', 'guide'] },
+    owner: { who: 'Owner', name: 'Owner', icon: 'store', note: 'Sees everything, approves, closes the day', as: 'Owner', pages: ['today', 'appointments', 'patients', 'checkout', 'close', 'reports', 'online', 'guide'] },
     desk: { who: 'Front desk', name: 'Front desk', icon: 'calendar-days', note: 'Books, checks in, takes payment', as: 'Front desk', pages: ['appointments', 'patients', 'checkout', 'close', 'guide'] },
     doctor: { who: 'Carla', job: 'Nurse', name: 'Doctor or nurse', icon: 'stethoscope', note: 'Own patients and medical notes', as: 'Carla, nurse', staff: 'carla', pages: ['myday', 'patients', 'guide'] },
     therapist: { who: 'Lea', job: 'Aesthetician', name: 'Aesthetician', icon: 'sparkles', note: 'Own patients and treatments', as: 'Lea, aesthetician', staff: 'lea', pages: ['myday', 'patients', 'guide'] },
@@ -38,7 +39,7 @@
   // Treatments share three rooms; consultations use the doctor's own room.
   const rooms = list => { [...list].sort((a, b) => a.t - b.t).forEach((v, i, all) => { v.room = v.short === 'Visit' ? 'Doctor’s room' : ['Room 1', 'Room 2', 'Room 3'].find(r => !all.slice(0, i).some(x => x.room === r && x.t + x.len > v.t)); }); return list; };
   const setClock = day => { NOW = DAYS[day][2] || NOON; };
-  const fresh = day => { setClock(day); const d = DAYS[day][1](); d.outs ||= []; d.close = { pieces: {}, counted: null, ok: {}, stage: 'open', why: '' }; d.people = PEOPLE(); d.days = WEEK(d.people); Object.values(d.days).forEach(rooms); rooms(d.visits); d.shop = SHOP(d.days, d.people); d.cancelled = []; d.reminded = {}; d.texts = {}; d.wording = ''; return { day, data: d, date: 0, view: null, earlier: false, all: false, q: '', filter: 'all', role: 'owner' }; };
+  const fresh = day => { setClock(day); const d = DAYS[day][1](); d.outs ||= []; d.close = { pieces: {}, counted: null, ok: {}, stage: 'open', why: '' }; d.people = PEOPLE(); d.days = WEEK(d.people); Object.values(d.days).forEach(rooms); rooms(d.visits); d.shop = SHOP(d.days, d.people); d.cancelled = []; d.reminded = {}; d.texts = {}; d.wording = ''; d.online = { on: 1, hide: ['boost'], prices: 0 }; const mon = 6; d.days[mon].push({ id: 'o1', t: at(15), len: 60, who: 'joy', patient: 'Joana Perez', phone: '0917 000 0852', service: 'Facial', short: 'Facial', price: 1500, pack: '', status: 'unsure', online: 1, pay: 'To pay on the day', room: 'Room 1' }); return { day, data: d, date: 0, view: null, earlier: false, all: false, q: '', filter: 'all', role: 'owner' }; };
   state = fresh('normal');
   const D = () => state.data;
   const dayVisits = i => i ? D().days[i] : D().visits;
@@ -126,7 +127,7 @@
   /* ---------- Today ---------- */
   const pct = m => (m - OPEN) / (CLOSE - OPEN) * 100;
   const nick = n => { const p = n.split(' '); return `${esc(p[0])}<em> ${esc(p[p.length - 1][0])}.</em>`; };
-  const initials = n => { const p = n.split(' '); return p[0][0] + p[p.length - 1][0]; };
+  const initials = n => { const p = n.replace(/[^\p{L}\d ]/gu, '').trim().split(/ +/); return p[0] ? p[0][0] + p[p.length - 1][0] : '?'; }; // letters and digits only: patients type their own names online
   const staff = id => STAFF.find(s => s.id === id);
   const checked = () => D().payments.filter(p => !p.unchecked);
 
@@ -263,7 +264,7 @@
       <div class="pin ${tries < TRIES && !pin ? 'shake' : ''}" role="img" aria-label="${pin.length} of 4 numbers entered">${[0, 1, 2, 3].map(i => `<i class="${i < pin.length ? 'on' : ''}"></i>`).join('')}</div>
       <div class="pad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button id="key-${n}" data-key="${n}">${n}</button>`).join('')}<button class="aux" id="notme" data-who="">Back</button><button id="key-0" data-key="0">0</button><button class="aux" id="key-del" data-key="del" aria-label="Delete the last number"${pin ? '' : ' disabled'}>${icon('delete')}</button></div>
       <button class="btn plain" data-do="forgot">Forgot your PIN?</button></div>` : `${logo}<h1 tabindex="-1" id="h1">Who is signing in?</h1><p>${day}, ${clock(NOW)}</p>
-      <ul class="faces">${Object.entries(ROLES).map(([k, x]) => `<li><button id="who-${k}" data-who="${k}"><span class="who4">${icon(x.icon)}</span><b>${x.who}</b><small>${x.job || (k === 'owner' ? 'Runs the clinic' : 'Bookings and payments')}</small></button></li>`).join('')}</ul><button class="btn plain" data-do="notlisted">My name is not here</button>`}
+      <ul class="faces">${Object.entries(ROLES).map(([k, x]) => `<li><button id="who-${k}" data-who="${k}"><span class="who4">${icon(x.icon)}</span><b>${x.who}</b><small>${x.job || (k === 'owner' ? 'Runs the clinic' : 'Bookings and payments')}</small></button></li>`).join('')}</ul><div class="gates"><button class="btn plain" data-do="notlisted">My name is not here</button><a class="btn plain" href="#book" id="as-patient">Try it as a patient</a></div>`}
       <p class="fine">Practice version. ${r ? 'Any 4 numbers work, so don’t use a real PIN.' : 'Everything here is made up.'}</p></section>`;
   };
   const key = k => {
@@ -350,20 +351,21 @@
     const first = i ? (v.status === 'unsure' && !care() ? b('booked', 'Patient confirmed', 1) : '') : (care() ? treat : { booked: b('here', 'Patient has arrived', 1), unsure: b('here', 'Patient has arrived', 1), ...treat, unbilled: go(`Take payment, ${peso(due)}`, 'btn main big') })[v.status] || '';
     const rest = care() ? '' : { booked: move + (i === 0 ? b('noshow', 'No-show') : ''), unsure: move + (i === 0 ? b('booked', 'They confirmed') + b('noshow', 'No-show') : ''), here: b('booked', 'Not here yet'), noshow: move + (i < 0 ? '' : b('here', 'Came late')), done: p ? `<button class="btn" data-redo="${id}">Book next visit</button>` : '' }[v.status] || '';
     const canCancel = !care() && ['booked', 'unsure'].includes(v.status), early = i >= 0 && !care() && due && !shutDay() && ['booked', 'unsure', 'here', 'now'].includes(v.status);
+    const web = v.online && v.status === 'unsure' && !care() && i >= 0, same = web && D().people.find(x => digits(x.phone) === digits(v.phone));
     const wait = care() ? { booked: 'The front desk checks patients in when they arrive.', unsure: 'The front desk checks patients in when they arrive.', unbilled: 'Your part is done. The front desk takes the payment.' }[v.status] : '';
-    $('panel').innerHTML = `<div class="panel">${panelHead(esc(v.patient))}<div class="pbody">${steps(v, i) || `<p><span class="tag ${st[1]}">${st[0]}</span></p>`}${facts([
+    $('panel').innerHTML = `<div class="panel">${panelHead(esc(v.patient))}<div class="pbody">${web ? `<p><span class="tag warn">Booked online</span></p>` : steps(v, i) || `<p><span class="tag ${st[1]}">${st[0]}</span></p>`}${facts([
       ['When', `${v.iso ? date(v.iso, 1) : i ? DATES[i].full : 'Today'}, ${clock(v.t)} to ${clock(v.t + v.len)}`], ['Service', esc(v.service)], ['With', staff(v.who).name], ['Where', v.room + (v.short === 'Laser' ? ', laser machine' : '')],
       ...(v.phone || p ? [['Mobile', esc(v.phone || p.phone)]] : []), ...(care() || v.status === 'noshow' ? [] : payFacts(v)), ...(v.note ? [['Note', esc(v.note)]] : []), ...(v.moved ? [['Moved', esc(v.moved)]] : [])])}
-      ${wait ? `<p class="hintline">${icon('clock')}${wait}</p>` : ''}${care() ? '' : [ask, ...sums(b0).pays.filter(x => x.unchecked).map(x => D().tasks.find(t => t.payment === x.id))].filter(Boolean).map(t => owner() ? `<button class="btn big" data-task="${t.id}">${TASK[t.kind].title(t)}</button>` : t === ask ? `<p class="hintline">${icon('tag')}Asked the owner for ${t.pct}% off. No need to wait: the payment can go on.</p>` : '').join('')}
-      <div class="links">${early ? go('Pay now or leave a deposit', 'btn') : ''}${!care() && b0.done ? go('See receipt', 'btn') : ''}${p && pid() !== p.id ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${!v.iso && !care() && page()[0] !== 'appointments' ? `<button class="btn" data-spot="${id}">See in calendar</button>` : ''}</div></div>
-      <div class="pfoot">${first}${rest ? `<div class="mini">${rest}</div>` : ''}${canCancel ? `<button class="btn drop big" data-cancel="${id}">Cancel appointment</button>` : ''}${first || rest ? '' : '<button class="btn big" data-do="close">Close</button>'}</div></div>`;
+      ${web ? `${same || p ? `<p class="hintline">${icon('users')}<span>${same ? `This number belongs to ${esc(same.name)}.` : `There is already a ${esc(p.name)} with another number. Ask if it is the same person.`}</span></p>` : ''}<label for="on-text">Message to ${esc(firstOf(v))}</label><textarea id="on-text" rows="5">${esc(webText(v, i))}</textarea>` : ''}${wait ? `<p class="hintline">${icon('clock')}${wait}</p>` : ''}${care() ? '' : [ask, ...sums(b0).pays.filter(x => x.unchecked).map(x => D().tasks.find(t => t.payment === x.id))].filter(Boolean).map(t => owner() ? `<button class="btn big" data-task="${t.id}">${TASK[t.kind].title(t)}</button>` : t === ask ? `<p class="hintline">${icon('tag')}Asked the owner for ${t.pct}% off. No need to wait: the payment can go on.</p>` : '').join('')}
+      <div class="links">${early && !web ? go('Pay now or leave a deposit', 'btn') : ''}${!care() && b0.done ? go('See receipt', 'btn') : ''}${p && pid() !== p.id ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${!v.iso && !care() && page()[0] !== 'appointments' ? `<button class="btn" data-spot="${id}">See in calendar</button>` : ''}</div></div>
+      <div class="pfoot">${web ? `<button class="btn main big" id="on-yes" data-webyes="${id}">Confirm and copy message</button><div class="mini">${move}</div>` : `${first}${rest ? `<div class="mini">${rest}</div>` : ''}`}${canCancel ? `<button class="btn drop big" data-cancel="${id}">Cancel appointment</button>` : ''}${web || first || rest ? '' : '<button class="btn big" data-do="close">Close</button>'}</div></div>`;
     show(true);
   };
   const after1 = (said, id, go) => { state.fresh = id; $('panel').close(); draw(); state.fresh = null; $('h1').focus({ preventScroll: true }); toast(said, go); };
   const setStatus = (id, to, then) => {
     const v = visit(id); before = JSON.stringify(state);
     if (to === 'unbilled' && (!v.price || D().bills[id]?.done)) to = 'done';
-    v.status = to;
+    v.status = to; if (to !== 'unsure' && v.online && !byName(v.patient)) addPerson({ name: v.patient, phone: v.phone, source: 'Booked online' });
     if (to === 'unbilled') v.pay = 'Ready for checkout';
     if (to === 'done' && v.pack) v.pay = 'Used one package session';
     const owes = to === 'unbilled';
@@ -434,13 +436,15 @@
   };
   // The front desk's next job: people whose treatment is finished
   const payStrip = () => { const l = toPay().filter(want); return l.length && !shutDay() ? `<div class="ready" role="group" aria-label="Ready to pay"><span class="lab">Ready to pay</span>${l.slice(0, 3).map(b => `<a class="guest owes" href="#checkout/${b.id}"><span class="ring"><i>${b.patient ? initials(b.patient) : '–'}</i></span><span><b>${esc(b.patient ? b.patient.split(' ').slice(0, 2).join(' ') : 'No name')}</b><small>${peso(want(b))}</small></span>${icon('chevron-right')}</a>`).join('')}${l.length > 3 ? `<a class="btn" href="#checkout">+${l.length - 3} more</a>` : ''}</div>` : ''; };
+  // People who booked by themselves and wait for an answer
+  const webStrip = () => { const l = SPAN.filter(i => i >= 0).flatMap(i => dayVisits(i).filter(v => v.online && v.status === 'unsure').map(v => ({ v, i }))); return l.length ? `<div class="ready web" role="group" aria-label="Booked online, to confirm"><span class="lab">Booked online</span>${l.slice(0, 3).map(({ v, i }) => `<button class="guest here" data-visit="${v.id}"><span class="ring"><i>${initials(v.patient)}</i></span><span><b>${esc(v.patient.split(' ').slice(0, 2).join(' '))}</b><small>${i ? `${DATES[i].wd} ${DATES[i].n}` : 'Today'}, ${clock(v.t)}</small></span>${icon('chevron-right')}</button>`).join('')}${l.length > 3 ? `<span class="lab">+${l.length - 3} more</span>` : ''}</div>` : ''; };
   const appointments = () => {
     const i = state.date, d = DATES[i], l = dayVisits(i), view = viewNow(), left = toRemind().length, gone = D().cancelled.filter(v => v.day === i);
     return `<div class="bar ahead"><div class="popper pick">${when(i, 'Appointments')}<button id="pickday" data-pop="month" aria-haspopup="true" aria-expanded="${pop === 'month'}" aria-label="Choose another date">${icon('chevron-down')}</button>${pop === 'month' ? `<div class="pop" role="group" aria-label="Choose a date">${month(i, 'date')}</div>` : ''}</div>
       <div class="tools">${i ? '<button class="btn" id="back0" data-date="0">Today</button>' : ''}${counter(l)}<button class="btn" id="remind" data-do="remind" aria-label="Reminders${left ? `, ${left} to send` : ''}">${icon('message-circle')}<span class="word">Reminders</span>${left ? `<span class="count">${left}</span>` : ''}</button>
       <div class="seg" role="group" aria-label="Show as"><button id="v-cal" data-do="cal" aria-pressed="${view === 'cal'}" aria-label="Calendar">${icon('calendar-days')}<span class="word">Calendar</span></button><button id="v-list" data-do="list" aria-pressed="${view === 'list'}" aria-label="List">${icon('list')}<span class="word">List</span></button></div></div>
       <button class="btn main" id="new" data-do="new" aria-label="New appointment">${icon('calendar-plus')}<span>New<span class="more"> appointment</span></span></button>${strip7(i)}</div>
-      ${d.shut ? `<section class="shut"><h2>Closed for ${d.shut}</h2><p>${i < 0 ? 'Nobody was booked on this day.' : 'Nobody can be booked on this day.'}</p><button class="btn" data-date="${i + 1}">Go to ${DATES[i + 1].full}</button></section>` : (i ? '' : payStrip()) + (view === 'cal' ? calendar() : dayList())}
+      ${d.shut ? `<section class="shut"><h2>Closed for ${d.shut}</h2><p>${i < 0 ? 'Nobody was booked on this day.' : 'Nobody can be booked on this day.'}</p><button class="btn" data-date="${i + 1}">Go to ${DATES[i + 1].full}</button></section>` : (i ? '' : `<div class="strips">${payStrip()}${webStrip()}</div>`) + (view === 'cal' ? calendar() : dayList())}
       ${gone.length ? `<details><summary>Cancelled (${gone.length})</summary><ul class="log">${gone.map(v => `<li><time>${clock(v.t)}</time><span>${byName(v.patient) ? `<a href="#patients/${byName(v.patient).id}">${esc(v.patient)}</a>` : esc(v.patient)}, ${esc(v.service)}</span></li>`).join('')}</ul></details>` : ''}${practice()}`;
   };
   // On a phone the week can also be swiped
@@ -640,6 +644,77 @@
     // Someone who has not confirmed stays open, so "They said yes" is right there. Otherwise go on to the next person.
     const nxt = visit(id).status === 'unsure' ? null : toRemind().sort((a, b) => a.t - b.t)[0]; if (nxt) rmOpen = nxt.id;
     again('r-' + rmOpen);
+  };
+
+  /* ---------- Online booking: the link for Google Maps, and the page patients see ---------- */
+  const LINK = 'https://book.example.com'; // an example until the real app has its own address
+  const offeredOnline = () => SERVICES.filter(s => !D().online.hide.includes(s.id)), wdOf = i => new Date(DATES[i].iso).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'long' });
+  const webText = (v, i) => `Hi ${firstOf(v)}, this is Max Beaut Alabang. Your appointment is confirmed for ${i ? DATES[i].full : 'today'} at ${clock(v.t)}. If you need another time, please tell us.`;
+  const confirmWeb = async id => {
+    const text = $('on-text').value; let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch { $('on-text').select(); try { ok = document.execCommand('copy'); } catch {} }
+    setStatus(id, 'booked'); toast(`${visit(id).patient} is confirmed.${ok ? ' The message is copied, so paste it to the patient.' : ' Now tell the patient.'}`);
+  };
+  const flip = (key, on, name, small) => `<li><button class="flip" id="fl-${key}" data-flip="${key}" role="switch" aria-checked="${!!on}"><span><b>${name}</b>${small ? `<small>${small}</small>` : ''}</span><i></i></button></li>`;
+  const onlinePage = () => { const o = D().online; return `<div class="bar"><div class="head"><h1 tabindex="-1" id="h1">Online booking</h1></div><div class="does"><a class="btn main" href="#book" id="see-book">${icon('eye')}See what patients see</a></div></div>
+    <div class="grid duo"><div class="stack">
+      <section class="card" id="ol-link"><ul class="flips">${flip('on', o.on, 'Patients can book online', 'Turn it off when you are full or away')}</ul>
+        <div class="linkbox"><span>${icon('globe')}${LINK.replace('https://', '')}</span><button class="btn" data-do="copylink">${icon('copy')}<span id="cl-say">Copy link</span></button></div>
+        <p class="note">This is an example. You get the real link when the real app is ready.</p></section>
+      <section class="card" id="ol-maps"><h2>Put it on Google Maps</h2><div class="gmap" aria-hidden="true"><b>Max Beaut Alabang</b><small>Aesthetic clinic</small><p><span>${icon('navigation')}Directions</span><span>${icon('bookmark')}Save</span><span class="hot">${icon('calendar-plus')}Book</span></p></div>
+        <ol class="nums"><li><b>Open the clinic on Google</b><span>Sign in with the Google account that manages the clinic, then search for the clinic’s name.</span></li><li><b>Choose Bookings</b><span>It is in the clinic’s Business Profile. In Google Maps, look under Edit profile.</span></li><li><b>Add the link</b><span>Paste the link and save it. If there is more than one, make yours the preferred link.</span></li></ol>
+        <p class="note">Some buttons have other names in some countries. <a href="https://support.google.com/business/answer/6218037" target="_blank" rel="noopener">See Google’s own steps</a>. The same link also works on Facebook, Instagram and Viber.</p></section></div>
+      <div class="stack"><section class="card" id="ol-list"><h2>What patients can book</h2><ul class="flips">${SERVICES.map(s => flip(s.id, !o.hide.includes(s.id), s.name, `${s.len} minutes`)).join('')}</ul></section>
+      <section class="card" id="ol-price"><ul class="flips">${flip('prices', o.prices, 'Show prices', 'Patients see the price of each treatment')}</ul></section></div></div>${practice()}`; };
+  document.addEventListener('click', e => {
+    const f = e.target.closest?.('[data-flip]'), y = e.target.closest?.('[data-webyes]'); if (y) confirmWeb(y.dataset.webyes); if (!f) return;
+    const k = f.dataset.flip, o = D().online, on = f.getAttribute('aria-checked') !== 'true'; f.setAttribute('aria-checked', on); // only the switch changes, nothing is redrawn
+    if (k === 'on' || k === 'prices') o[k] = +on; else o.hide = on ? o.hide.filter(x => x !== k) : [...o.hide, k];
+  });
+
+  // The patient chooses a treatment, a day and a time. Only times that really work are shown, and never why another one is taken.
+  let obk = { sid: '', day: null, t: null, from: 0, name: '', phone: '', err: '', done: null };
+  const AHEAD = 28, NOTICE = 120; // up to four weeks ahead, at least two hours before
+  const freeTimes = (i, s) => { const out = []; if (!DATES[i].shut) for (let t = OPEN; t < CLOSE; t += 30) { if (!i && t < NOW + NOTICE) continue; const who = s.who.find(w => !clash(i, t, s, w)); if (who) out.push({ t, who }); } return out; };
+  const openDays = s => Array.from({ length: AHEAD }, (_, i) => i).filter(i => freeTimes(i, s).length);
+  const bookPage = () => {
+    const o = D().online, b = obk, s = service(b.sid), top = `<header class="ptop1"><img src="brand/logo.png" alt="Max Beaut Advanced Aesthetics, Alabang" width="104" height="104"><h1 tabindex="-1" id="h1">${b.done ? 'We have your request' : 'Book an appointment'}</h1><ul class="meta"><li>${icon('map-pin')}Alabang, Muntinlupa City</li><li>${icon('clock')}${clock(OPEN)} to ${clock(CLOSE)}</li></ul></header>`;
+    const foot = `<footer class="pubfoot"><p>Practice version. Nothing is really booked, so please use a made-up name and number.</p><button class="btn plain" data-do="asdesk">${icon('calendar-days')}See it as the front desk</button><button class="btn plain" data-do="leavebook">${icon('arrow-left')}Back to the app</button></footer>`;
+    const wrap = x => `<div class="pub1">${top}${x}${foot}</div>`;
+    if (!o.on || !offeredOnline().length) return wrap(`<section class="card pcard"><h2>Online booking is closed right now</h2><p class="note">Please call or message the clinic instead.</p></section>`);
+    if (b.done) return wrap(`<section class="card pcard"><ul class="ticket"><li>${icon('sparkles')}<span><small>Treatment</small><b>${b.done.service}</b></span></li><li>${icon('calendar-days')}<span><small>Day and time</small><b>${b.done.when}</b></span></li><li>${icon('phone')}<span><small>We message you on</small><b>${esc(b.done.phone)}</b></span></li></ul><p class="next1">${icon('message-circle')}<span>The time is kept for you. The clinic sends you a message to confirm it.</span></p><button class="btn big" data-do="bookagain">Book another appointment</button></section>`);
+    const chosen = (text, small, step) => `<section class="card pcard picked"><div><b>${text}</b><small>${small}</small></div><button class="btn" data-ob="back ${step}" id="ob-back${step}">Change</button></section>`, cost = x => o.prices ? `, ${peso(x.price)}` : '';
+    if (!s) return wrap(`<section class="card pcard"><h2>What would you like?</h2><ul class="lines">${offeredOnline().map(x => `<li><button class="line" id="ob-${x.id}" data-ob="sid ${x.id}"><span class="what"><strong>${x.name}</strong><small>${x.len} minutes${cost(x)}</small></span>${icon('chevron-right')}</button></li>`).join('')}</ul><p class="note">Not sure? Book a consultation with the doctor first.</p></section>`);
+    const one = chosen(s.name, `${s.len} minutes${cost(s)}`, 1);
+    if (b.t === null) {
+      const days = Array.from({ length: 7 }, (_, k) => b.from + k), l = b.day === null ? [] : freeTimes(b.day, s), part = [['Morning', 0, 720], ['Afternoon', 720, 1020], ['Evening', 1020, 1440]].map(([n, a, z]) => [n, l.filter(x => x.t >= a && x.t < z)]).filter(x => x[1].length);
+      return wrap(`${one}<section class="card pcard"><h2>When would you like to come?</h2><p class="mon">${wdOf(b.day ?? b.from)}, ${date(DATES[b.day ?? b.from].iso, 1)}</p><div class="week odays"><button class="icon" id="ob-prev" data-ob="from ${b.from - 7}" aria-label="Week before"${b.from ? '' : ' disabled'}>${icon('chevron-left')}</button><div role="group" aria-label="Choose a day">${days.map(i => { const x = DATES[i], n = freeTimes(i, s).length; return `<button id="od${i}" data-ob="day ${i}" aria-pressed="${i === b.day}" aria-label="${x.full}${n ? '' : x.shut ? ', closed' : ', full'}"${n ? '' : ' disabled'}><small>${x.wd}</small><b>${x.n}</b><i>${n ? '' : x.shut ? 'Closed' : 'Full'}</i></button>`; }).join('')}</div><button class="icon" id="ob-next" data-ob="from ${b.from + 7}" aria-label="Week after"${b.from + 7 >= AHEAD ? ' disabled' : ''}>${icon('chevron-right')}</button></div>
+        ${b.err === 'gone' ? `<p class="err" role="alert">That time was just taken. Please choose another one.</p>` : ''}${part.length ? part.map(([n, x]) => `<h3>${n}</h3><div class="times">${x.map(y => `<button class="btn" id="ot${y.t}" data-ob="t ${y.t}">${clock(y.t)}</button>`).join('')}</div>`).join('') : '<p class="note">No free time this week. Try the next one.</p>'}</section>`);
+    }
+    const bad = k => b.err === k ? ' aria-invalid="true" aria-describedby="ob-err"' : '', say = (k, x) => b.err === k ? `<p class="err" id="ob-err" role="alert">${x}</p>` : '';
+    return wrap(`${one}${chosen(`${wdOf(b.day)}, ${date(DATES[b.day].iso, 1)}`, clock(b.t), 2)}<form class="card pcard" id="ask1" novalidate><h2>Who is coming?</h2><div class="field"><label for="ob-name">Your name</label><input type="text" id="ob-name" autocomplete="name" value="${esc(b.name)}"${bad('name')}>${say('name', 'Please type your name.')}</div><div class="field"><label for="ob-phone">Mobile number</label><input type="tel" id="ob-phone" autocomplete="tel" placeholder="0917 000 0000" value="${esc(b.phone)}"${bad('phone')}>${say('phone', 'Please type a mobile number with 11 digits.')}</div><button class="btn main big" id="ob-go">Request this time</button><p class="note">We use your number only for this appointment.</p></form>`);
+  };
+  const toDay = () => { const s = service(obk.sid), d = openDays(s), i = d.find(x => x >= obk.from && x < obk.from + 7); obk.day = i ?? null; };
+  const obGo = (key, val) => {
+    obk.err = '';
+    if (key === 'sid') { Object.assign(obk, { sid: val, t: null }); const d = openDays(service(val))[0] ?? 0; obk.from = Math.floor(d / 7) * 7; toDay(); }
+    if (key === 'from') { obk.from = Math.max(0, Math.min(AHEAD - 7, +val)); toDay(); }
+    if (key === 'day') obk.day = +val;
+    if (key === 't') obk.t = +val;
+    if (key === 'back') Object.assign(obk, val === '1' ? { sid: '', t: null, day: null } : { t: null });
+    draw(); if (!$(document.activeElement?.id) || ['sid', 't', 'back'].includes(key)) { $('h1').focus({ preventScroll: true }); document.querySelector('.pcard:not(.picked)')?.scrollIntoView({ block: 'nearest', behavior: quiet() ? 'instant' : 'smooth' }); }
+  };
+  document.addEventListener('click', e => { const x = e.target.closest?.('[data-ob]'); if (x) obGo(...x.dataset.ob.split(' ')); });
+  document.addEventListener('input', e => { if (e.target.id === 'ob-name') obk.name = e.target.value; if (e.target.id === 'ob-phone') obk.phone = e.target.value; });
+  const askFor = () => {
+    const s = service(obk.sid), fail = (k, id) => { obk.err = k; draw(id); ping('oops'); };
+    if (!obk.name.trim()) return fail('name', 'ob-name');
+    if (digits(obk.phone).length !== 11) return fail('phone', 'ob-phone');
+    const f = freeTimes(obk.day, s).find(x => x.t === obk.t); if (!f) { obk.t = null; return fail('gone', 'h1'); }
+    const n = digits(obk.phone), phone = `${n.slice(0, 4)} ${n.slice(4, 7)} ${n.slice(7)}`;
+    dayVisits(obk.day).push({ id: 'o' + Date.now().toString(36), t: f.t, len: s.len, who: f.who, patient: obk.name.trim().replace(/\s+/g, ' ').slice(0, 60), phone, service: s.name, short: s.short, price: s.price, pack: '', status: 'unsure', online: 1, pay: 'To pay on the day', room: roomAt(obk.day, f.t, s) });
+    obk = { sid: '', day: null, t: null, from: 0, name: '', phone: '', err: '', done: { service: s.name, when: `${wdOf(obk.day)}, ${date(DATES[obk.day].iso, 1)}, ${clock(f.t)}`, phone } };
+    before = null; draw(); scrollTo(0, 0); $('h1').focus({ preventScroll: true }); ping('good');
   };
 
   /* ---------- Patients ---------- */
@@ -1445,11 +1520,13 @@
   addEventListener('resize', fit);
   document.fonts?.ready.then(fit);
   const draw = focusId => {
+    const pub = location.hash === '#book'; document.body.classList.toggle('pub', pub); // the patients' page needs no sign-in
+    if (pub) { document.body.classList.add('out'); document.body.classList.remove('night'); const f = focusId || document.activeElement?.id; $('view').innerHTML = bookPage(); if (f) $(f)?.focus({ preventScroll: true }); window.claude?.hot?.snapshot?.(() => tour ? JSON.parse(tour.back) : state); return; }
     document.body.classList.toggle('out', !state.in); if (!state.in) { document.body.classList.remove('night'); grow = true; }
     if (!state.in) { const f = focusId || document.activeElement?.id; $('view').innerHTML = gate(); if (f) $(f)?.focus({ preventScroll: true }); window.claude?.hot?.snapshot?.(() => tour ? JSON.parse(tour.back) : state); return; }
     const p = page(), n = urgent().length, tp = toPay().filter(want).length;
     const keep = focusId || document.activeElement?.id, old = { date: $('cal') ? state.shown : null, top: $('cal')?.scrollTop, reach: $('reach')?.scrollLeft };
-    $('view').innerHTML = p[0] === 'today' ? today() : p[0] === 'appointments' ? appointments() : p[0] === 'patients' ? (person(pid()) ? patientPage(person(pid())) : patients()) : p[0] === 'checkout' ? (cur() ? billPage(cur()) : checkout()) : p[0] === 'myday' ? myday() : p[0] === 'reports' ? reports() : p[0] === 'guide' ? guidePage() : closing();
+    $('view').innerHTML = p[0] === 'today' ? today() : p[0] === 'appointments' ? appointments() : p[0] === 'patients' ? (person(pid()) ? patientPage(person(pid())) : patients()) : p[0] === 'checkout' ? (cur() ? billPage(cur()) : checkout()) : p[0] === 'myday' ? myday() : p[0] === 'reports' ? reports() : p[0] === 'online' ? onlinePage() : p[0] === 'guide' ? guidePage() : closing();
     const lit = p[0] === 'reports'; document.body.classList.toggle('night', lit); $('view').classList.toggle('grow', lit && grow); if (lit && grow) climb(); grow = !lit;
     $('nav').innerHTML = $('nav2').innerHTML = PAGES.filter(p => p[0] !== 'guide' && role().pages.includes(p[0])).map(([id, name, ic]) => `<li><a href="#${id}"${id === p[0] ? ' aria-current="page"' : ''}>${icon(ic)}${name}${id === 'today' && n ? `<b aria-label="${plural(n, 'task')} waiting">${n}</b>` : id === 'checkout' && tp ? `<b aria-label="${tp} ready to pay">${tp}</b>` : ''}</a></li>`).join('');
     $('where').textContent = p[1]; const foot = `<div class="sidefoot">${guideLink()}${sndBtn()}</div>`; $('me').innerHTML = foot + tryAs('role'); $('me2').innerHTML = foot + tryAs('role2'); $('view').classList.toggle('roomy', p[0] === 'appointments');
@@ -1502,6 +1579,10 @@
     fullprice: () => { before = JSON.stringify(state); const b = cur(), t = asked(b); D().tasks = D().tasks.filter(x => x !== t); pay.got = null; draw('h1'); toast('Discount request withdrawn.'); },
     settle: () => settleFree(),
     signout: () => { state.in = 0; pop = who = pin = ''; tries = TRIES; trail = []; hideToast(); $('menu').close(); $('panel').close(); keepIn(''); draw(); $('h1').focus({ preventScroll: true }); scrollTo(0, 0); },
+    copylink: async () => { let ok = true; try { await navigator.clipboard.writeText(LINK); } catch { ok = false; } $('cl-say').textContent = ok ? 'Copied' : 'Copy it by hand'; setTimeout(() => { if ($('cl-say')) $('cl-say').textContent = 'Copy link'; }, 2500); },
+    bookagain: () => { obk.done = null; draw(); $('h1').focus({ preventScroll: true }); },
+    leavebook: () => { obk.done = null; location.hash = state.in && owner() ? 'online' : ''; if (!location.hash) draw(); },
+    asdesk: () => { obk.done = null; state.role = 'desk'; state.in = 1; state.date = 0; keepIn('desk'); location.hash = 'appointments'; },
     forgot: () => tellMe('Forgot your PIN?', who === 'owner' ? [['smartphone', 'You get a code on your own phone.'], ['lock', 'Type it here and choose a new PIN.']] : [['store', 'Ask an owner. They can clear your PIN in a few seconds.'], ['lock', 'You choose a new one yourself, so nobody else knows it.']]),
     notlisted: () => tellMe('My name is not here', [['store', 'An owner adds new people, with their job and mobile number.'], ['smartphone', 'The first time on a phone or computer, you type a code sent to that number.'], ['check', 'After that, your name is on this page.']]),
     refund: () => openRefund(),
@@ -1589,7 +1670,7 @@
   });
   document.addEventListener('submit', e => { e.preventDefault(); const id = e.target.id;
     if (id === 'pay') takePay(); if (id === 'off') saveOff(); if (id === 'back') saveRefund(e.target); if (id === 'invoice') saveInvoice(); if (e.target.dataset.inv) { const at = e.target.dataset.inv; saveInvoice(D().bills[at], 'n-' + at); } if (id === 'count') saveCount(); if (id === 'out') saveOut(); if (id === 'shut') saveClose();
-    if (id === 'book') saveBook(); if (id === 'person') savePerson(); if (id === 'more') saveMore(e.target);
+    if (id === 'ask1') askFor(); if (id === 'book') saveBook(); if (id === 'person') savePerson(); if (id === 'more') saveMore(e.target);
     if (id === 'addnote') {
       const text = $('cnote').value.trim(), p = person(pid());
       if (!text) { $('cnote-err').textContent = 'Write the note first.'; return $('cnote').focus(); }
@@ -1603,6 +1684,6 @@
   $('menu').addEventListener('close', () => { if (pop === 'role') shutPop(); });
   addEventListener('hashchange', e => { if (tour && !tour.nav && !tour.touched && !tour.used) return endTour(); if (tour) { tour.nav = 0; tour.came = page()[0]; } const was = new URL(e.oldURL).hash.slice(1) || role().pages[0]; const to = location.hash.slice(1), at = trail.indexOf(to); if (at >= 0) trail = trail.slice(0, at); else if (!to.includes('/')) trail = []; else if (was !== to) trail.push(was); hideToast(); resume = null; state.see = ''; $('menu').close(); $('panel').close(); draw(); state.history = false; pay = { how: 'Cash', got: null, ref: '', seen: false, err: '' }; scrollTo(0, 0); if ($('cal') && !bk) state.date ? 0 : toNow(); ($('q') && wide() ? $('q') : $('h1')).focus({ preventScroll: true }); if (next) { const go = next; next = null; go(); } });
 
-  const start = old => { if (old?.data?.close && old.data.days?.[SPAN[0]] && old.data.shop) { state = old; if (!ROLES[state.role]) state.role = 'owner'; setClock(state.day); } else { let as = new URLSearchParams(location.search).get('as'); try { as ||= sessionStorage.getItem('mb-as'); } catch {} if (ROLES[as]) { state.role = as; state.in = 1; } } draw(); };
+  const start = old => { if (old?.data?.close && old.data.days?.[SPAN[0]] && old.data.shop && old.data.online) { state = old; if (!ROLES[state.role]) state.role = 'owner'; setClock(state.day); } else { let as = new URLSearchParams(location.search).get('as'); try { as ||= sessionStorage.getItem('mb-as'); } catch {} if (ROLES[as]) { state.role = as; state.in = 1; } } draw(); };
   window.claude?.hot?.ready ? window.claude.hot.ready(start) : start();
 }
