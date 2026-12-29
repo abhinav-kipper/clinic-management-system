@@ -1,6 +1,6 @@
 # Clinic management system
 
-A practice version of an app for running one clinic: appointments, patients, checkout, daily close, reports, and a guide for each role. Everything in it is made up. There are no real patients, prices or payments, and nothing is saved.
+A practice version of an app for running one clinic: appointments, patients, checkout, daily close, reports, and a guide for each role. The treatments and prices are the clinic's own menu. Patients, staff and payments are made up, and nothing is saved.
 
 ## Open it
 
@@ -13,7 +13,7 @@ Open `prototype/index.html` in a browser. Tap a name, then any four numbers. The
 | `prototype/index.html` | The empty page and the icons |
 | `prototype/app.js` | How everything works |
 | `prototype/app.css` | How everything looks |
-| `prototype/data.js` | The made-up patients, prices and appointments |
+| `prototype/data.js` | The menu, and the made-up patients and appointments |
 | `prototype/guide.js` | Every word of the guides, with notes on how to write one |
 | `docs/design-plan.md` | How it should look, behave and speak, and why |
 | `checks/` | Opens the app in a browser and clicks through it. Run `checks/run.sh` |

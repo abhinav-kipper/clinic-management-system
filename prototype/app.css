@@ -670,3 +670,17 @@ body.pub main>.pub1>:first-child{margin-left:0}
 .pesos.after span{left:auto;right:18px}.pesos.after input{padding-left:16px;padding-right:46px}
 #off .change{align-items:center;margin-bottom:12px}#off .change small{display:block;font-size:.9375rem;font-weight:400}#off .quick .btn{background:var(--soft)}#off .quick [aria-pressed=true]{background:var(--accent);color:#fff;box-shadow:none}
 #off-ask .i{color:var(--ok)}#off-ask.toowner,#off-ask.toowner .i{color:var(--warn)}
+
+/* The menu: choosing among many treatments, and packages with two sizes */
+.cats{display:flex;flex-wrap:wrap;gap:8px}.cats button{min-height:44px;padding:0 15px;border:0;border-radius:22px;background:#F0EEEB;color:var(--ink);font-weight:500;cursor:pointer;transition:background .15s}
+.cats button:not([aria-pressed=true]):hover{background:#E8E3DC}.cats [aria-pressed=true]{background:var(--accent);color:#fff}
+#bk-list{margin-top:10px}#bk-list h3,.pbody>h3{margin:16px 0 8px;font-size:1rem;font-weight:500;color:var(--soft-ink)}#bk-list h3:first-child,.pbody>h3:first-child{margin-top:0}#bk-list .btn.plain{margin-left:-10px}#bk-list .btn.plain+h3{margin-top:4px;color:var(--ink);font-weight:600}
+.first1{color:var(--soft-ink);font-weight:400}.first1 .i{flex:none;margin-top:3px}
+.cats+.shop{margin-top:10px}.packs1{padding:14px 10px}.packs1>b{display:block;margin-bottom:8px;font-weight:600}.packs1>div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.packs1 button{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;min-height:56px;padding:10px 14px;border:0;border-radius:12px;background:var(--soft);color:var(--ink);text-align:left;cursor:pointer;transition:background .15s}.packs1 button:hover{background:#EFE7DC}.packs1 button span{flex:1 1 90px;font-weight:500}.packs1 small{display:block;color:var(--ok);font-size:.9375rem;font-weight:400}.packs1 button b{font-weight:600;font-variant-numeric:tabular-nums}
+.sized{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:10px 10px 0;padding:12px 12px 12px 18px;border-radius:14px;background:var(--card)}.sized label{flex:1 1 140px;margin:0;font-weight:500}.sized .err{flex-basis:100%;margin:0}.sized .err:empty{display:none}
+.sized .pesos{width:150px}.sized .pesos input{min-height:48px;font-size:1.125rem}
+.grp{margin:0}.grp+.grp{border-top:1px solid var(--line)}.grp summary{display:flex;gap:12px;min-height:56px;color:var(--ink);list-style:none}.grp summary::-webkit-details-marker{display:none}.grp summary b{flex:1;font-weight:500}.grp summary small{color:var(--muted);font-size:.9375rem;font-weight:400}.grp summary .i{transition:transform .2s var(--ease)}.grp[open] summary .i{transform:rotate(180deg)}.grp .flips{padding:0 0 10px 14px}
+.tags1{display:flex;flex-wrap:wrap;gap:8px;margin:0 10px 12px;padding:0;list-style:none}.tags1 li{padding:7px 13px;border-radius:18px;background:var(--soft);color:var(--soft-ink)}
+@media(prefers-reduced-motion:reduce){.grp summary .i{transition:none}}
+@media(max-width:480px){.line:has(>.day2){gap:8px}.line:has(>.day2)>svg.i{display:none}.line time.day2{width:88px}} /* the real treatment names are longer, so they get the room */
