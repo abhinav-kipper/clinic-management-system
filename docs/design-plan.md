@@ -18,7 +18,7 @@ In one line: the calm of a good hotel front desk, with the clarity of a bank sta
 - A page opens on what is happening now. Everything else is smaller and nearby.
 - Familiar beats clever: normal menus, lists and buttons that look the same on every screen.
 - No boxes inside boxes, no see-through panels, no decoration on working screens.
-- Text of 16 px or more for anything important. Buttons at least 44 px high.
+- On a computer everything is a little smaller, so a whole clinic day fits on one screen. On a phone or tablet, buttons are at least 44 px high. No text is under 13 px.
 - Buttons react the moment they are pressed. Movement is short, shows that something changed, and is off for people who switch animations off.
 - Easy undo for small slips, instead of asking "Are you sure?".
 
@@ -43,7 +43,8 @@ One app, one address, one login per person. The login decides which pages and bu
 | Opens on | Today | Appointments | My day | My day |
 | Today, with money and approvals | Yes | No | No | No |
 | Appointments | All | All | Own | Own |
-| Patients | Details, packages, spending | Details, packages | Details, medical notes | Details, sessions, a warning to ask first |
+| Patients | Details, packages, spending | Details, packages | Name, birthday, medical notes | Name, sessions, a warning to ask first |
+| Mobile numbers | Yes | Yes | No | No |
 | Medical notes | No | No | Yes | No |
 | Prices and checkout | Yes | Yes | No | No |
 | Daily close | Checks and closes | Counts the cash | No | No |
@@ -70,6 +71,8 @@ Say who does it, what to tap, and what happens next. Keep it to two short senten
 ## Booking and moving
 
 - There is one way to book, for a call, a message or somebody at the door. After the time, the front desk taps how the patient booked: Referral, Facebook, Instagram, Google Maps or Walk-in. A new patient needs one, a returning patient may skip it.
+- The name field is a list: open it or type a few letters, and choose the patient. Somebody who is not in it is added on the spot.
+- The calendar has one column for each person or one for each room.
 - A walk-in who starts within half an hour is checked in straight away.
 - **15 minutes stay free between two patients of the same person.** Treatments of one patient follow each other without a gap.
 - **An appointment can be dragged** to another time, person or day. On a phone, hold it for a moment first. It snaps to 15 minutes, turns red with the reason when it does not fit, and can be undone. The Move button does the same for a keyboard or the list.
@@ -100,9 +103,17 @@ Nobody marks a visit as paid. Someone records the money received, and the visit 
 - A GCash, card or bank payment can carry a photo: chosen, taken or pasted, now or later. For GCash and bank transfers, a photo or the last 4 digits is enough.
 - A photo is not proof. The owner still looks for the money in the clinic's own account. The same photo cannot be used for two payments.
 - A package visit uses one session and charges nothing.
+- The bill has three steps: check the bill, take the payment, write the invoice number.
 - A patient can pay before the treatment, or leave a deposit.
 - A discount can be any percentage or any amount in pesos. What counts is the money taken off, so typing pesos cannot get around the limit.
+- An offer is a final price. It can never get another discount, and a discount on a mixed bill counts only for the rest.
 - A small discount needs only a reason. A bigger one is sent to the owner, and nobody waits: the patient pays the lower price now, and if the owner says no, only the difference is left to pay.
+
+## Messages and notes
+
+- **WhatsApp needs a yes.** When a patient gives a number, the front desk asks two separate questions: reminders, and offers. Only people who said yes to reminders can be sent one. Everybody else is called or asked first. The patient can change their mind at any time.
+- The practice version sends nothing. The real one needs a WhatsApp Business number, message texts approved by WhatsApp, and a small cost per message.
+- **From the owner.** The owner can ask the front desk to call somebody, and the front desk also hears when the owner books, moves or cancels. It stays on the Appointments page until it is done, and the owner sees the answer.
 
 ## How things connect
 
@@ -162,8 +173,9 @@ The link in the practice version is an example. It goes on Google Maps only when
 1. The people who will use it try the practice version, and we fix where they get stuck.
 2. Then the real app: saved data, real sign-in and automatic backups. Few moving parts, with hosting that someone else keeps running.
 3. Then, in this order:
+   - **Real WhatsApp messages.** Reminders first, then offers to those who agreed.
    - **Signing the consent form.** When a patient arrives, new or already on file, the front desk hands over a tablet. The patient sees only their own form, reads it, signs with a finger and hands it back. The tablet then locks until staff unlock it.
-   - **The menu, for owners.** Change prices, add or hide treatments, and choose what patients see online. A new price counts for new bookings only, and old bills keep the old price.
+   - **The menu, for owners.** Change prices, add or hide treatments, and choose what patients see online. Add an offer with its price, dates and what is in it. A new price counts for new bookings only, and old bills keep the old price.
    - **Stock.** What is on the shelf, what is running low, and what each treatment uses.
 4. Later: staff and commissions, expenses, and an Excel file for the accountant.
 

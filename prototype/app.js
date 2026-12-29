@@ -69,7 +69,7 @@
   };
   // The person who treats presses start and end. The clock of this practice version stands still, so the seconds come from the real one.
   const LOADED = Date.now(), startOf = v => (v.real || LOADED) - (NOW - v.began) * 6e4, minsOf = v => v.took ?? Math.max(1, Math.round((Date.now() - startOf(v)) / 6e4)), till = v => (v.status === 'now' ? v.began ?? v.t : v.t) + v.len;
-  const stopped = v => { v.took = minsOf(v); delete v.real; if (!v.price || D().bills[v.group || v.id]?.done) { v.status = 'done'; if (v.pack) v.pay = 'Used one package session'; } else { v.status = 'unbilled'; v.pay = 'Ready for checkout'; } };
+  const stopped = v => { v.took = minsOf(v); delete v.real; const b = D().bills[v.group || v.id]; if (b?.done || !v.price && !(b?.items.length && sums(b).due)) { v.status = 'done'; if (v.pack) v.pay = 'Used one package session'; } else { v.status = 'unbilled'; v.pay = 'Ready for checkout'; } };
   const hms = ms => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}`; };
   const ticker = v => { const s = Date.now() - startOf(v), over = s > v.len * 6e4; return `<div class="ticker ${over ? 'over' : ''}" data-from="${startOf(v)}" data-len="${v.len}"><span>Started ${clock(v.began)}</span><b role="timer">${hms(s)}</b><small>of ${v.len} min</small><div class="fill" aria-hidden="true"><i style="width:${Math.min(100, s / v.len / 600)}%"></i></div></div>`; };
   setInterval(() => document.querySelectorAll('.ticker').forEach(e => { const s = Date.now() - e.dataset.from, n = +e.dataset.len; e.querySelector('b').textContent = hms(s); e.querySelector('i').style.width = Math.min(100, s / n / 600) + '%'; e.classList.toggle('over', s > n * 6e4); }), 1000);
@@ -105,7 +105,7 @@
     unbilled: {
       icon: 'receipt-text', bad: 1, title: () => 'Treatment done but not paid',
       line: t => `${esc(t.patient)}, ${esc(t.service)}, ${money(t.price)}.`,
-      facts: t => [['Patient', esc(t.patient)], ['Treatment', esc(t.service)], ['Price', money(t.price), 1], ['Done by', `${esc(t.staff)}, finished ${clock(t.t)}`]],
+      facts: t => [['Patient', esc(t.patient)], ['Treatment', esc(what(bill(t.visit)))], ['To pay', money(want(bill(t.visit))), 1], ['Done by', `${esc(t.staff)}, finished ${clock(t.t)}`]],
       yes: 'Ask the front desk to take payment', no: 'No charge for this one', noNeedsNote: 'Write why there is no charge. It is saved in the history.',
     },
     extend: {
@@ -122,32 +122,35 @@
   };
 
   /* ---------- The owner asks the front desk: call somebody, or look at a booking the owner made ---------- */
-  const callKind = { call: ['phone', 'Call'], text: ['message-circle', 'Message'], new: ['calendar-plus', 'New booking'], moved: ['calendar-days', 'Moved'], cancelled: ['x', 'Cancelled'] };
-  const toDesk = () => D().calls.filter(c => !c.done), onVisit = c => c.visit && visit(c.visit), whenOf = v => `${dayOf(v.id) ? `${DATES[dayOf(v.id)].wd} ${DATES[dayOf(v.id)].n}` : 'Today'}, ${clock(v.t)}`;
-  const callLine = c => { const v = onVisit(c); return c.kind === 'cancelled' ? `Cancelled, ${c.was}` : v ? `${callKind[c.kind][1]}, ${whenOf(v)}` : `${callKind[c.kind][1]}${c.tries ? ', no answer yet' : ''}`; };
+  const callKind = { call: ['phone', 'Call'], text: ['message-circle', 'Message'], new: ['calendar-plus', 'New booking'], moved: ['calendar-days', 'Moved'], cancelled: ['x', 'Cancelled'], added: ['plus', 'Treatment added'], no: ['x', 'Declined'] };
+  const toDesk = () => D().calls.filter(c => !c.done), onVisit = c => c.kind !== 'cancelled' && c.visit && visit(c.visit), whenOf = v => `${dayOf(v.id) ? `${DATES[dayOf(v.id)].wd} ${DATES[dayOf(v.id)].n}` : 'Today'}, ${clock(v.t)}`;
+  const callLine = c => { const v = onVisit(c); return ['cancelled', 'no'].includes(c.kind) ? `${callKind[c.kind][1]}, ${c.was.replaceAll('<br>', ' and ')}` : v ? `${callKind[c.kind][1]}, ${whenOf(v)}` : `${callKind[c.kind][1]}${c.tries ? ', no answer yet' : ''}`; };
   // Something the owner changed in the calendar, so the front desk is not surprised by it
   const tellDesk = (kind, v, was, rest) => {
-    if (!owner()) return; const l = D().calls, old = l.find(c => c.visit === (v.group || v.id) && !c.done);
+    if (!owner()) return; if (kind === 'cancelled' && !rest) D().calls = D().calls.filter(c => !(c.done && c.kind !== 'cancelled' && c.visit === (v.group || v.id)));
+    const l = D().calls, old = l.find(c => c.visit === (v.group || v.id) && !c.done);
     if (old?.kind === 'new' && rest) return; // the other treatments of a new booking are still coming
     if (old) { D().calls = l.filter(c => c !== old); if (old.kind === 'new' && kind === 'cancelled') return; if (old.kind === 'new') kind = 'new'; }
-    D().calls.unshift({ id: 'c' + (state.n = (state.n || 0) + 1), kind, visit: v.group || v.id, patient: v.patient, was, note: '', t: NOW, tries: 0 });
+    D().calls.unshift({ id: 'q' + (state.n = (state.n || 0) + 1), kind, visit: v.group || v.id, patient: v.patient, was, note: '', t: NOW, tries: 0 });
   };
+  // A no from the owner comes with a reason, and the front desk has to be able to explain it
+  const tellNo = (t, was, note) => D().calls.unshift({ id: 'q' + (state.n = (state.n || 0) + 1), kind: 'no', bill: t.bill || t.visit, patient: t.patient, was, note, t: NOW, tries: 0 });
   const callCard = () => { const l = D().calls; return `<section class="card fordesk"><h2 id="fordesk" tabindex="-1">For the front desk ${l.length ? `<span class="num">${l.length}</span>` : ''}</h2>${l.length ? `<ul class="lines">${l.map(c => `<li><button class="line" id="${c.id}" data-callopen="${c.id}"><span class="mark">${icon(callKind[c.kind][0])}</span><span class="what"><strong>${esc(c.patient)}</strong><small>${esc(c.said || c.note || callLine(c))}</small></span><span class="tag ${c.done ? 'ok' : c.tries ? 'warn' : ''}">${c.done ? 'Done' : c.tries ? 'No answer' : 'Sent'}</span>${icon('chevron-right')}</button></li>`).join('')}</ul>` : ''}<button class="btn soft wide" id="askdesk" data-callfor="">${icon('phone')}Ask them to call somebody</button></section>`; };
   const callStrip = () => { const l = toDesk(); return l.length ? `<div class="ready calls" role="group" aria-label="From the owner"><span class="lab">From the owner</span>${l.slice(0, 3).map(c => `<button class="guest" id="s-${c.id}" data-callopen="${c.id}"><span class="ring"><i>${icon(callKind[c.kind][0])}</i></span><span><b>${esc(c.patient.split(' ').slice(0, 2).join(' '))}</b><small>${callLine(c)}</small></span>${icon('chevron-right')}</button>`).join('')}${l.length > 3 ? `<button class="btn" data-callopen="${l[3].id}">+${l.length - 3} more</button>` : ''}</div>` : ''; };
   const openCall = id => {
     const c = D().calls.find(x => x.id === id), v = onVisit(c), p = byName(c.patient), ask = ['call', 'text'].includes(c.kind), mine1 = owner(), num = c.phone || p?.phone || v?.phone;
-    $('panel').innerHTML = `<div class="panel">${panelHead(ask ? `${callKind[c.kind][1]} ${esc(c.patient)}` : callKind[c.kind][1])}<div class="pbody" id="callbox" data-id="${id}">${c.note ? `<p class="quote1">${esc(c.note)}</p>` : ''}${facts([...(ask ? [] : [['Patient', esc(c.patient)]]), ...(num ? [['Mobile', `<a href="tel:${digits(num)}">${esc(num)}</a>`, ask]] : []), ...(v ? [['Treatment', partsOf(v).map(x => esc(x.service)).join('<br>')], ['When', whenOf(v), 1], ['With', staff(v.who).name]] : c.was ? [['Was', c.was, 1]] : []), ['From', `Owner, ${clock(c.t)}`], ...(c.tries ? [['Tried', `${plural(c.tries, 'time')}, last at ${clock(c.tried)}`]] : []), ...(c.done ? [['Done', `${clock(c.done)}, ${esc(c.by)}`]] : []), ...(c.said ? [['Answer', esc(c.said)]] : [])])}
-      ${ask && !mine1 && !c.done ? '<label for="call-said">Answer for the owner <span>(optional)</span></label><textarea id="call-said"></textarea>' : ''}<div class="links">${p ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${v ? `<button class="btn" data-visit="${v.id}">Appointment</button>` : ''}</div></div>
-      <div class="pfoot">${c.done || mine1 ? `<button class="btn big" data-calldone="${id} off">${c.done ? 'Remove from the list' : 'Take it back'}</button><button class="btn big" data-do="close">Close</button>` : `<button class="btn main big" id="call-ok" data-calldone="${id} yes">${ask ? c.kind === 'call' ? 'I have called' : 'Message sent' : 'I have seen it'}</button>${ask ? `<div class="mini"><button class="btn" data-calldone="${id} no">No answer</button><button class="btn" data-calldone="${id} book">Book a time</button></div>` : ''}`}</div></div>`;
+    $('panel').innerHTML = `<div class="panel">${panelHead(ask ? `${callKind[c.kind][1]} ${esc(c.patient)}` : callKind[c.kind][1])}<div class="pbody" id="callbox" data-id="${id}">${c.note ? `<p class="quote1">${esc(c.note)}</p>` : ''}${facts([...(ask ? [] : [['Patient', esc(c.patient)]]), ...(num ? [['Mobile', `<a href="tel:${digits(num)}">${esc(num)}</a>`, ask]] : []), ...(v ? [['Treatment', partsOf(v).map(x => esc(x.service)).join('<br>')], ['When', whenOf(v), 1], ['With', staff(v.who).name]] : c.was ? [[c.kind === 'no' ? 'Asked for' : 'Was', c.was, 1]] : []), ...(c.kind === 'moved' && v?.moved ? [['Before', v.moved.replace(/^From /, '').replace(/^t/, 'T')]] : []), ['From', `Owner, ${clock(c.t)}`], ...(c.tries ? [['Tried', `${plural(c.tries, 'time')}, last at ${clock(c.tried)}`]] : []), ...(c.done ? [['Done', `${clock(c.done)}, ${esc(c.by)}`]] : []), ...(c.said ? [['Answer', esc(c.said)]] : [])])}
+      ${ask && !mine1 && !c.done ? '<label for="call-said">Answer for the owner <span>(optional)</span></label><textarea id="call-said"></textarea>' : ''}<div class="links">${p ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${v ? `<button class="btn" data-visit="${v.id}">Appointment</button>` : ''}${c.bill && bill(c.bill) ? `<a class="btn" href="#checkout/${c.bill}">See the bill</a>` : ''}</div></div>
+      <div class="pfoot">${c.done || mine1 ? `<button class="btn big" data-calldone="${id} off">${c.done ? 'Remove from the list' : ask ? 'Take it back' : 'Remove this note'}</button><button class="btn big" data-do="close">Close</button>` : `<button class="btn main big" id="call-ok" data-calldone="${id} yes">${ask ? c.kind === 'call' ? 'I have called' : 'Message sent' : 'I have seen it'}</button>${ask ? `<div class="mini"><button class="btn" data-calldone="${id} no">No answer</button><button class="btn" data-calldone="${id} book">Book a time</button></div>` : ''}`}</div></div>`;
     show(true);
   };
   const callDone = (id, how) => {
     const c = D().calls.find(x => x.id === id), said = $('call-said')?.value.trim() || ''; before = JSON.stringify(state); const was = before;
+    if (how === 'book') { before = null; const p = byName(c.patient); if (said) c.said = said; $('panel').close(); return openBook({ mode: 'new', day: 0, name: c.patient, phone: p?.phone || c.phone || '', known: !!p, fresh: !p, call: id }); } // done once it is really booked
     if (how === 'off') { D().calls = D().calls.filter(x => x !== c); return after1(c.done ? 'Removed from the list.' : `Taken back. The front desk no longer sees it.`); }
     if (said) c.said = said;
     if (how === 'no') { c.tries++; c.tried = NOW; return after1(`${c.patient}: no answer. It stays on your list.`); }
     c.done = NOW; c.by = by();
-    if (how === 'book') { const p = byName(c.patient); $('panel').close(); return openBook({ mode: 'new', day: 0, name: c.patient, phone: p?.phone || c.phone || '', known: !!p, fresh: !p, call: id }); }
     after1(['call', 'text'].includes(c.kind) ? `Done. The owner sees that ${c.patient} was ${c.kind === 'call' ? 'called' : 'messaged'}.` : 'Seen. The owner knows.'); before = was;
   };
   let cf = null;
@@ -155,16 +158,16 @@
     const bad = k => cf.err === k ? ' aria-invalid="true" aria-describedby="cl-err"' : '', err = (k, t) => cf.err === k ? `<p class="err" id="cl-err" role="alert">${t}</p>` : '';
     $('panel').innerHTML = `<form class="panel" id="callform" novalidate autocomplete="off">${panelHead('Ask the front desk')}<div class="pbody"><fieldset class="field"><legend class="sr">What should they do?</legend><div class="picks">${[['call', 'Call'], ['text', 'Message']].map(([k, n]) => `<label><input type="radio" name="clkind" id="cl-${k}" value="${k}"${cf.kind === k ? ' checked' : ''}><span>${n}</span></label>`).join('')}</div></fieldset>
       <div class="field">${cf.pid ? `<label>Who</label><div class="chosen"><div><b>${esc(cf.name)}</b><small>${esc(cf.phone)}</small></div><button type="button" class="btn plain" data-do="callother">Change</button></div>` : `<label for="cl-name">Who</label>${nameField('cl-name', cf.name, bad('name'))}${err('name', 'Choose a patient, or type a name.')}`}</div>
-      ${cf.pid ? '' : `<div class="field"><label for="cl-phone">Mobile number</label><input type="tel" id="cl-phone" value="${esc(cf.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number with 11 digits.')}</div>`}
+      ${cf.pid ? '' : `<div class="field"><label for="cl-phone">Mobile number</label><input type="tel" id="cl-phone" value="${esc(cf.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number, like 0917 123 4567.')}</div>`}
       <label for="cl-note">What is it about?</label><textarea id="cl-note"${bad('note')}>${esc(cf.note)}</textarea>${err('note', 'A few words, so they know what to say.')}</div><div class="pfoot"><button class="btn main big" id="cl-go">Send to the front desk</button></div></form>`;
     if (focusId) $(focusId)?.focus();
   };
   const openAsk = pid1 => { const p = person(pid1); openList = ''; cf = { kind: 'call', pid: p?.id || '', name: p?.name || '', phone: p?.phone || '', note: '', err: '' }; drawAsk(); show(true); $(p ? 'cl-note' : 'cl-name').focus(); };
   const saveAsk = () => {
-    const fail = (k, id) => { cf.err = k; drawAsk(id); }, name = cf.name.trim().replace(/\s+/g, ' '), n = digits(cf.phone), known = byName(name) || D().people.find(p => p.name.toLowerCase() === name.toLowerCase());
-    if (!/\p{L}/u.test(name)) return fail('name', 'cl-name'); if (!known && n.length !== 11) return fail('phone', 'cl-phone'); if (!cf.note.trim()) return fail('note', 'cl-note');
+    const fail = (k, id) => { cf.err = k; drawAsk(id); }, name = cf.name.trim().replace(/\s+/g, ' '), n = mobile(cf.phone), known = named(name);
+    if (!/\p{L}/u.test(name)) return fail('name', 'cl-name'); if (!n && (!known || !cf.pid && cf.phone.trim())) return fail('phone', 'cl-phone'); if (!cf.note.trim()) return fail('note', 'cl-note');
     before = JSON.stringify(state);
-    D().calls.unshift({ id: 'c' + (state.n = (state.n || 0) + 1), kind: cf.kind, patient: known?.name || name, phone: known?.phone || `${n.slice(0, 4)} ${n.slice(4, 7)} ${n.slice(7)}`, note: cf.note.trim(), t: NOW, tries: 0 });
+    D().calls.unshift({ id: 'q' + (state.n = (state.n || 0) + 1), kind: cf.kind, patient: known?.name || name, phone: n || known.phone, note: cf.note.trim(), t: NOW, tries: 0 });
     after1(`Sent. The front desk sees it now.`);
   };
   document.addEventListener('input', e => { if (!cf) return; const { id, value } = e.target; if (id === 'cl-name') { cf.name = value; setList(id, 1); } if (id === 'cl-phone') cf.phone = value; if (id === 'cl-note') cf.note = value; });
@@ -184,20 +187,21 @@
       else { partsOf(v).forEach(x => { x.pay = 'Discount declined'; }); said = `Declined ${offAmt(t)} discount for ${t.patient}`; }
       if (yes && b && !b.done) { d.tasks = d.tasks.filter(x => x !== t); if (!sums(b).due && !needsName(b)) { finishBill(b); b.just = false; } } // already paid at the lower price, or free
     } else if (t.kind === 'refund') {
-      if (yes) { d.payments.push({ how: t.how, amount: -t.amount, bill: t.bill, t: NOW, by: 'Owner' }); if (t.how === 'Cash') d.close.counted = null; said = `Approved ${peso(t.amount)} refund for ${t.patient}`; }
+      if (yes) { d.payments.push({ how: t.how, amount: -t.amount, bill: t.bill, t: NOW, by: 'Owner' }); gaveBack(bill(t.bill), t.how); said = `Approved ${peso(t.amount)} refund for ${t.patient}`; }
       else said = `Declined ${peso(t.amount)} refund for ${t.patient}`;
     } else if (t.kind === 'gcash') {
-      if (yes) { delete d.payments.find(p => p.id === t.payment).unchecked; if (v) v.pay = `${peso(t.amount)} paid in advance by GCash`; said = `Checked ${t.how || 'GCash'} ${peso(t.amount)} from ${t.patient}`; }
+      if (yes) { delete d.payments.find(p => p.id === t.payment).unchecked; d.close.ok[t.how || 'GCash'] = false; if (v) v.pay = `${peso(t.amount)} paid in advance by GCash`; said = `Checked ${t.how || 'GCash'} ${peso(t.amount)} from ${t.patient}`; }
       else { t.missing = true; said = `Could not find ${t.how || 'GCash'} ${peso(t.amount)} from ${t.patient}`; }
     } else if (t.kind === 'extend') {
       said = yes ? extend(t.pid, t.pack, t.ends) : `Declined more time for ${t.patient}`;
     } else if (t.kind === 'unbilled') {
       if (yes) { t.asked = true; said = `Asked the front desk to take payment from ${t.patient}`; }
-      else { v.status = 'done'; v.price = 0; v.pay = 'No charge, approved by the owner'; said = `No charge approved for ${t.patient}`; }
+      else { const b = bill(v.id); partsOf(v).filter(x => x.status === 'unbilled' && !x.pack).forEach(x => { x.price = x.full = 0; x.pay = 'No charge, approved by the owner'; }); b.off = null; const owes = sums(b).due > 0; partsOf(v).forEach(x => { if (x.status === 'unbilled' && !owes) x.status = 'done'; }); if (!owes && sums(b).pays.length && !sums(b).over) finishBill(b); said = `No charge approved for ${t.patient}`; }
     } else {
       if (yes) d.reorder.push(t.item);
       said = yes ? `Added ${t.item} to the reorder list` : `Left ${t.item} for later`;
     }
+    if (!yes && ['discount', 'refund', 'extend'].includes(t.kind)) { tellNo(t, { discount: () => `Discount of ${offAmt(t)}`, refund: () => `Refund of ${peso(t.amount)}`, extend: () => 'More time on the package' }[t.kind](), note); const b = t.kind === 'discount' && bill(t.bill || t.visit); if (b?.off) b.off.said = note; }
     if (!t.missing && !(t.kind === 'unbilled' && yes)) d.tasks = d.tasks.filter(x => x !== t);
     d.log.unshift({ t: NOW, said, note, go: t.pid ? `patients/${t.pid}` : t.bill || t.visit ? `checkout/${t.bill || t.visit}` : '' });
     return said;
@@ -205,8 +209,8 @@
 
   /* ---------- Today ---------- */
   const pct = m => (m - OPEN) / (CLOSE - OPEN) * 100;
-  const nick = n => { const p = n.split(' '); return `${esc(p[0])}<em> ${esc(p[p.length - 1][0])}.</em>`; };
-  const initials = n => { const p = n.replace(/[^\p{L}\d ]/gu, '').trim().split(/ +/); return p[0] ? p[0][0] + p[p.length - 1][0] : '?'; }; // letters and digits only: patients type their own names online
+  const nick = n => { const p = core(n).split(' '); return `${esc(p[0])}<em> ${esc(p[p.length - 1][0])}.</em>`; };
+  const initials = n => { const p = core(n).replace(/[^\p{L}\d ]/gu, '').trim().split(/ +/); return p[0] ? p[0][0] + p[p.length - 1][0] : '?'; }; // letters and digits only: patients type their own names online
   const staff = id => STAFF.find(s => s.id === id);
   const checked = () => D().payments.filter(p => !p.unchecked);
 
@@ -248,7 +252,7 @@
     refund: t => [`Refund for ${t.patient}`, t.why, t.amount],
     gcash: t => [`${t.how || 'GCash'} from ${t.patient}`, t.missing ? 'Not found yet. Open to sort it out.' : 'Check that it arrived', t.amount],
     extend: t => [`More time for ${t.patient}`, `${plural(t.left, 'unused session')}. ${t.why}`, null],
-    unbilled: t => [`${t.patient} has not paid`, t.service, t.price],
+    unbilled: t => [`${t.patient} has not paid`, what(bill(t.visit)), want(bill(t.visit))],
     close: () => ['Daily close is ready', closeWord(), null],
     stock: t => [`${t.item} is running low`, `${t.left} ${t.left === 1 ? t.unit.replace(/s$/, '') : t.unit} left`, null],
   };
@@ -349,8 +353,8 @@
   const key = k => {
     if (busy) return; if (k === 'del') { pin = pin.slice(0, -1); return draw('key-del'); }
     if (pin.length > 3) return; if (!pin) tries = Math.max(tries, 1); pin += k; draw('key-' + k); if (pin.length < 4) return;
-    busy = true;
-    setTimeout(() => { busy = false; if (pin === '0000') { pin = ''; tries = Math.max(1, tries - 1); return draw('key-0'); } enter(who); }, 260);
+    busy = true; const w = who;
+    setTimeout(() => { busy = false; if (who !== w || pin.length < 4) return; if (pin === '0000') { pin = ''; tries = Math.max(1, tries - 1); return draw('key-0'); } enter(who); }, 260);
   };
   const enter = as => { who = pin = ''; tries = TRIES; state.in = 1; becomes(as, 1); };
   const keepIn = as => { try { as ? sessionStorage.setItem('mb-as', as) : sessionStorage.removeItem('mb-as'); } catch {} };
@@ -378,14 +382,16 @@
   const lostBox = (x, inTask) => { const pay = x.payment ? D().payments.find(p => p.id === x.payment) : x, t = D().tasks.find(t => t.payment === pay.id), who = whoPays(bill(pay.bill)), ph = byName(who)?.phone; return `<div class="answer lost"><p>${icon('triangle-alert')}<span>${peso(pay.amount)} by ${pay.how} was not found. Ask ${esc(who)}${ph ? `, ${ph},` : ''} to show it in their app.</span></p>${shutDay() ? '' : `${owner() && !inTask ? `<button type="button" class="btn" data-task="${t.id}">Look again</button>` : ''}<button type="button" class="btn" data-gone="${pay.id}">Take the payment another way</button>`}</div>`; };
   const openTask = id => {
     const t = D().tasks.find(x => x.id === id), k = TASK[t.kind];
-    openId = id;
+    openId = id; const late = shutDay() && ['discount', 'refund', 'gcash', 'unbilled'].includes(t.kind);
     $('panel').innerHTML = `<form class="panel" novalidate>${panelHead(k.title(t))}<div class="pbody">${k.intro ? `<p>${k.intro(t)}</p>` : ''}${facts(k.facts(t))}${(x => x?.photo ? photoPic(x.id, x.photo, 'wide') : '')(t.payment && D().payments.find(x => x.id === t.payment))}
-      ${t.missing ? lostBox(t, 1) : ''}${taskLinks(t)}${t.kind === 'stock' ? '' : '<label for="note">Your note <span id="opt">(optional)</span></label><textarea id="note" aria-describedby="err"></textarea><p class="err" id="err" role="alert"></p>'}</div>
-      <div class="pfoot">${t.kind === 'unbilled' ? `<a class="btn main big" href="#checkout/${t.visit}">Take payment, ${peso(dueOf(visit(t.visit)))}</a>` : ''}<button type="button" class="btn ${t.kind === 'unbilled' ? '' : 'main'} big" data-settle="yes">${k.yes}</button><button type="button" class="btn big" data-settle="no">${k.no}</button></div></form>`;
+      ${t.missing ? lostBox(t, 1) : ''}${taskLinks(t)}${late ? `<p class="wait">${icon('lock')}Today is closed, so its money stays as it is. You can answer this tomorrow.</p>` : ''}${late || t.kind === 'stock' ? '' : '<label for="note">Your note <span id="opt">(optional)</span></label><textarea id="note" aria-describedby="err"></textarea><p class="err" id="err" role="alert"></p>'}</div>
+      <div class="pfoot">${late ? '<button type="button" class="btn big" data-do="close">Close</button></div></form>' : `${t.kind === 'unbilled' ? `<a class="btn main big" href="#checkout/${t.visit}">Take payment, ${peso(want(bill(t.visit)))}</a>` : ''}<button type="button" class="btn ${t.kind === 'unbilled' ? '' : 'main'} big" data-settle="yes">${k.yes}</button><button type="button" class="btn big" data-settle="no">${k.no}</button></div></form>`}`;
     show(true);
   };
   // One panel for everything. Booking on a wide screen sits beside the calendar instead of covering it.
   let bk = null, resume = null, next = null, trail = []; // trail: the pages behind this one, so Back returns to where the person came from
+  let unsaved = {}; // medical notes being written, by patient
+  const goTo = (to, then) => { if (location.hash.slice(1) !== to) { next = then; location.hash = to; return; } $('panel').close(); draw(); $('h1').focus({ preventScroll: true }); then?.(); };
   const backTo = () => trail.at(-1) || page()[0];
   const wide = () => matchMedia('(min-width:1140px)').matches;
   const show = modal => {
@@ -400,6 +406,7 @@
     if ($('panel').open) return;
     document.body.classList.remove('booking');
     const had = bk; bk = null; pf = null;
+    if (resume && [...(resume.ids || []), ...(resume.join ? [resume.join] : [])].some(id => !visit(id))) resume = null;
     if (resume) { bk = resume; resume = null; drawBook('bk-save'); show(!wide()); draw(); } // back to the unfinished booking
     else if (had) draw();
   });
@@ -419,10 +426,10 @@
     const how = s.pays.map(p => `${p.amount < 0 ? 'Refund, ' : ''}${p.how} ${peso(Math.abs(p.amount))}${p.unchecked ? ', not checked yet' : ''}`).join('<br>');
     if (b.done) return [[v.group && partsOf(v).length > 1 ? 'Paid, whole visit' : 'Paid', money(s.paid), 1], ['How', how], ['Taken by', `${s.pays[0]?.by || 'Front desk'}, ${clock(b.done)}`], ['Invoice', b.invoice ? esc(b.invoice) : 'No number yet']];
     if (v.group && partsOf(v).length > 1) return [['Price', money(v.full || v.price)], ['Whole visit', money(s.total)], ...(s.paid ? [['Paid ahead', how]] : []), ['To pay', money(s.due), 1]];
-    return [['Price', money(v.full || v.price)], ...(s.cutBy ? [[b.off.pesos ? 'Discount' : `Discount, ${offAmt(b.off)}`, money(-s.cutBy)]] : []), ...(s.paid ? [['Paid ahead', how]] : []), ['To pay', money(s.due), 1]];
+    return [['Price', money(v.full || v.price)], ...(s.cutBy ? [[b.off.pesos ? 'Discount' : `Discount, ${offAmt(b.off)}`, money(-s.cutBy)]] : []), ...(b.items.length ? [['Products and packages', money(r2(sum(lines(b).filter(l => l.i !== undefined).map(l => ({ amount: l.price })))))]] : []), ...(s.paid ? [['Paid ahead', how]] : []), ['To pay', money(want(b)), 1]];
   };
   const openVisit = id => {
-    const v = visit(id), st = look(v), i = v.iso ? -99 : dayOf(id), p = byName(v.patient), b0 = bill(id), ask = D().tasks.find(t => t.visit === b0.id && t.kind === 'discount'), here = cur()?.id === b0.id, due = sums(b0).due, all = partsOf(v), many = all.length > 1, w = staff(v.who).short, left = toDo(v).filter(x => x !== v), busy2 = all.find(x => x !== v && x.status === 'now');
+    const v = visit(id), st = look(v), i = v.iso ? -99 : dayOf(id), p = byName(v.patient), b0 = bill(id), ask = D().tasks.find(t => t.visit === b0.id && t.kind === 'discount'), here = cur()?.id === b0.id, due = want(b0), all = partsOf(v), many = all.length > 1, w = staff(v.who).short, left = toDo(v).filter(x => x !== v), busy2 = all.find(x => x !== v && x.status === 'now');
     if (bk) { resume = bk; bk = null; }
     openId = null;
     const b = (to, text, main) => `<button class="btn ${main === 1 ? 'main big' : main ? 'big' : ''}" data-status="${id} ${to}">${text}</button>`, go = (text, cls = 'btn big') => here ? '' : `<a class="${cls}" href="#checkout/${b0.id}">${text}</a>`;
@@ -430,39 +437,48 @@
     // Only the person who treats starts and ends a treatment. The desk can do it for them if they forgot.
     const treat = !care() ? { now: left.length ? b('unbilled', `End for ${w}`, 2) : due ? b('unbilled pay', `End for ${w} and take payment`, 2) + b('unbilled', 'End, pay later', 2) : b('unbilled', `End for ${w}`, 2) }
       : v.who !== role().staff ? {} : { here: busy2 ? b('now', `${staff(busy2.who).short} has finished, start now`, 2) : b('now', 'Start treatment', 1), now: b('unbilled', 'End treatment', 1) };
-    const first = i ? (v.status === 'unsure' && !care() ? b('booked', 'Patient confirmed', 1) : '') : (care() ? treat : { booked: b('here', 'Patient has arrived', 1), unsure: b('here', 'Patient has arrived', 1), ...treat, unbilled: waits(v) ? '' : go(`Take payment, ${peso(due)}`, 'btn main big') })[v.status] || '';
+    const first = i ? (v.status === 'unsure' && !care() ? b('booked', 'Patient confirmed', 1) : '') : (care() ? treat : { booked: b('here', 'Patient has arrived', 1), unsure: b('here', 'Patient has arrived', 1), ...treat, unbilled: waits(v) ? '' : due ? go(`Take payment, ${peso(due)}`, 'btn main big') : go('See the bill') })[v.status] || '';
     const rest = care() ? '' : { booked: move + (i === 0 ? b('noshow', 'No-show') : ''), unsure: move + (i === 0 ? b('booked', 'They confirmed') + b('noshow', 'No-show') : ''), here: (busy2 ? '' : b('now', `Start for ${w}`)) + b('booked', 'Not here yet'), noshow: move + (i < 0 ? '' : b('here', 'Came late')), done: p ? `<button class="btn" data-redo="${id}">Book next visit</button>` : '' }[v.status] || '';
     const canCancel = !care() && ['booked', 'unsure'].includes(v.status), early = i >= 0 && !care() && due && !shutDay() && (GOING.includes(v.status) || waits(v)), more = i >= 0 && !care() && !shutDay() && !b0.done && !v.online && [...GOING, 'unbilled'].includes(v.status);
-    const web = v.online && v.status === 'unsure' && !care() && i >= 0, same = web && D().people.find(x => digits(x.phone) === digits(v.phone));
-    const wait = care() ? { booked: 'The front desk checks patients in when they arrive.', unsure: 'The front desk checks patients in when they arrive.', unbilled: left.length ? '' : 'Your part is done. The front desk takes the payment.', here: busy2 ? `Still with ${staff(busy2.who).short} for ${esc(busy2.service)}.` : '' }[v.status] : { here: busy2 ? `Now with ${staff(busy2.who).short}. ${w} is next.` : `${w} taps Start when the treatment begins.`, now: `${w} taps Treatment finished at the end.` }[i ? '' : v.status] || (waits(v) ? `Not ready to pay yet. Next: ${esc(left[0].service)} with ${staff(left[0].who).short}.` : '');
-    $('panel').innerHTML = `<div class="panel">${panelHead(esc(v.patient))}<div class="pbody">${web ? `<p><span class="tag warn">Booked online</span></p>` : steps(v, i) || `<p><span class="tag ${st[1]}">${st[0]}</span></p>`}${v.status === 'now' ? ticker(v) : ''}${chain(v)}${facts([
+    const web = v.online && v.status === 'unsure' && !care() && i >= 0, same = web && D().people.find(x => digits(x.phone) === digits(v.phone) && x.name !== v.patient), maybe = web && !byName(v.patient) && (same || named(core(v.patient)));
+    const also = v.status === 'here' && !i && D().visits.find(x => x.who === v.who && x.status === 'now' && !all.includes(x)), wait = also ? `${care() ? 'You are' : `${w} is`} still treating ${esc(also.patient)}. End that treatment first if it is finished.` : care() ? { booked: 'The front desk checks patients in when they arrive.', unsure: 'The front desk checks patients in when they arrive.', unbilled: left.length ? '' : 'Your part is done. The front desk takes the payment.', here: busy2 ? `Still with ${staff(busy2.who).short} for ${esc(busy2.service)}.` : '' }[v.status] : { here: busy2 ? `Now with ${staff(busy2.who).short}. ${w} is next.` : `${w} taps Start when the treatment begins.`, now: `${w} taps End treatment at the end.` }[i ? '' : v.status] || (waits(v) ? `Not ready to pay yet. Next: ${esc(left[0].service)} with ${staff(left[0].who).short}.` : '');
+    $('panel').innerHTML = `<div class="panel">${panelHead(esc(v.patient))}<div class="pbody">${web ? `<p><span class="tag warn">Booked online</span></p>${maybe ? `<div class="answer ask" id="on-who"><p>${icon('users')}<span>${same ? `This number belongs to ${esc(same.name)}.` : `There is already a ${esc(maybe.name)} with another number.`} Is it the same person? If not, just go on.</span></p><button type="button" class="btn" data-webis="${id} ${maybe.id}">Yes, it is ${esc(maybe.name)}</button></div>` : ''}` : steps(v, i) || `<p><span class="tag ${st[1]}">${st[0]}</span></p>`}${v.status === 'now' ? ticker(v) : ''}${chain(v)}${facts([
       ['When', `${v.iso ? date(v.iso, 1) : i ? DATES[i].full : 'Today'}, ${clock(v.t)} to ${clock(v.t + v.len)}`], ['Service', esc(v.service)], ['With', staff(v.who).name], ['Where', v.room + (serviceOf(v)?.machine ? `, ${serviceOf(v).machine}` : '')], ...(serviceOf(v)?.med && ['booked', 'unsure', 'here'].includes(v.status) ? [['Needed first', 'Assessment and signed consent']] : []),
-      ...(v.took ? [['Time taken', `${v.took} min, ${v.len} planned<br>${clock(v.began)} to ${clock(v.began + v.took)}`]] : []), ...(!care() && (v.phone || p) ? [['Mobile', esc(v.phone || p.phone)]] : []), ...(care() || v.status === 'noshow' ? [] : payFacts(v)), ...(v.from && !care() ? [['How they booked', v.from + (v.online ? ', online' : '')]] : []), ...(v.note ? [['Note', esc(v.note)]] : []), ...(v.moved ? [['Moved', esc(v.moved)]] : [])])}
-      ${web ? `${same || p ? `<p class="hintline">${icon('users')}<span>${same ? `This number belongs to ${esc(same.name)}.` : `There is already a ${esc(p.name)} with another number. Ask if it is the same person.`}</span></p>` : ''}<label for="on-text">Message to ${esc(firstOf(v))}</label><textarea id="on-text" rows="5">${esc(webText(v, i))}</textarea>` : ''}${wait ? `<p class="hintline">${icon('clock')}${wait}</p>` : ''}${care() ? '' : [ask, ...sums(b0).pays.filter(x => x.unchecked).map(x => D().tasks.find(t => t.payment === x.id))].filter(Boolean).map(t => owner() ? `<button class="btn big" data-task="${t.id}">${TASK[t.kind].title(t)}</button>` : t === ask ? `<p class="hintline">${icon('tag')}Asked the owner for ${offAmt(t)} off. No need to wait: the payment can go on.</p>` : '').join('')}
-      <div class="links">${more ? `<button class="btn" data-more1="${id}">${icon('plus')}Add a treatment</button>` : ''}${early && !web ? go('Pay now or leave a deposit', 'btn') : ''}${!care() && b0.done ? go('See receipt', 'btn') : ''}${p && pid() !== p.id ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${!v.iso && !care() && page()[0] !== 'appointments' ? `<button class="btn" data-spot="${id}">See in calendar</button>` : ''}</div></div>
-      <div class="pfoot">${web ? `<button class="btn main big" id="on-yes" data-webyes="${id}">Confirm and copy message</button><div class="mini">${move}</div>` : `${first}${rest ? `<div class="mini">${rest}</div>` : ''}`}${canCancel ? many ? `<div class="mini"><button class="btn drop" data-cancel="${id}">Cancel only this one</button>${left.length ? `<button class="btn drop" data-cancel="${id} all">Cancel all ${toDo(v).filter(x => x.status !== 'now').length}</button>` : ''}</div>` : `<button class="btn drop big" data-cancel="${id}">Cancel appointment</button>` : ''}${web || first || rest ? '' : '<button class="btn big" data-do="close">Close</button>'}</div></div>`;
+      ...(v.took ? [['Time taken', `${v.took} min, ${v.len} planned<br>${clock(v.began)} to ${clock(v.began + v.took)}`]] : []), ...(!care() && (v.phone || p) ? [['Mobile', esc(v.phone || p.phone)]] : []), ...(care() ? [] : v.status === 'noshow' ? sums(b0).paid ? [['Paid ahead', money(sums(b0).paid), 1]] : [] : payFacts(v)), ...(web ? [['WhatsApp', waWord(v)]] : []), ...(v.from && !care() ? [['How they booked', v.from + (v.online ? ', online' : '')]] : []), ...(v.note ? [['Note', esc(v.note)]] : []), ...(v.moved ? [['Moved', esc(v.moved)]] : [])])}
+      ${web ? `<label for="on-text">Message to ${esc(firstOf(v))}</label><textarea id="on-text" rows="5">${esc(webText(v, i))}</textarea>` : ''}${wait ? `<p class="hintline">${icon('clock')}${wait}</p>` : ''}${care() ? '' : [ask, ...sums(b0).pays.filter(x => x.unchecked).map(x => D().tasks.find(t => t.payment === x.id))].filter(Boolean).map(t => owner() ? `<button class="btn big" data-task="${t.id}">${TASK[t.kind].title(t)}</button>` : t === ask ? `<p class="hintline">${icon('tag')}Asked the owner for ${offAmt(t)} off. No need to wait: the payment can go on.</p>` : '').join('')}
+      <div class="links">${more ? `<button class="btn" data-more1="${id}">${icon('plus')}Add a treatment</button>` : ''}${early && !web ? go('Pay now or leave a deposit', 'btn') : ''}${!care() && b0.done ? go('See receipt', 'btn') : ''}${!care() && !b0.done && v.status === 'noshow' && sums(b0).paid ? go('Give it back or keep it', 'btn') : ''}${p && pid() !== p.id ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}${!v.iso && !care() && page()[0] !== 'appointments' ? `<button class="btn" data-spot="${id}">See in calendar</button>` : ''}</div></div>
+      <div class="pfoot">${web ? `<button class="btn main big" id="on-yes" data-webyes="${id}">Confirm and copy message</button><div class="mini">${move}</div>` : `${first}${rest ? `<div class="mini">${rest}</div>` : ''}`}${canCancel ? web ? `<button class="btn drop" id="on-no" data-webno="${id}">Decline and copy message</button>` : many ? `<div class="mini"><button class="btn drop" data-cancel="${id}">Cancel only this one</button>${left.length ? `<button class="btn drop" data-cancel="${id} all">Cancel all ${toDo(v).filter(x => x.status !== 'now').length}</button>` : ''}</div>` : `<button class="btn drop big" data-cancel="${id}">Cancel appointment</button>` : ''}${web || first || rest ? '' : '<button class="btn big" data-do="close">Close</button>'}</div></div>`;
     show(true);
   };
   const after1 = (said, id, go) => { state.fresh = id; $('panel').close(); draw(); state.fresh = null; $('h1').focus({ preventScroll: true }); toast(said, go); };
   const setStatus = (id, to, then) => {
-    const v = visit(id), all = partsOf(v); before = JSON.stringify(state);
+    const v = visit(id), all = partsOf(v);
+    if (v.status === 'noshow' && to === 'here') { const late = v.t < NOW ? '' : clash(0, v.t, serviceOf(v), v.who, all.map(x => x.id), v.patient); if (late || v.t < NOW && dayVisits(0).some(x => x.who === v.who && x !== v && x.status !== 'noshow' && x.t < v.t + v.len && x.t + x.len > v.t)) { openBook({ mode: 'move', id, name: v.patient, known: true, day: 0 }); return toast(`${late || 'That time is given to somebody else.'} Choose a new time.`, '', 1); } }
+    before = JSON.stringify(state);
     // Coming, confirming and staying away are about the person, so they count for every treatment of the visit
     if (['here', 'booked', 'noshow'].includes(to)) all.forEach(x => { if (x !== v && MOVES.includes(x.status)) x.status = to; });
     if (to === 'now') { all.filter(x => x !== v && x.status === 'now').forEach(stopped); v.began = NOW; v.real = Date.now(); delete v.took; }
-    v.status = to; if (to !== 'unsure' && v.online && !byName(v.patient)) addPerson({ name: v.patient, phone: v.phone, source: v.from, wa: !!v.wa, offers: !!v.offers });
+    v.status = to; if (to !== 'unsure') all.forEach(acceptWeb);
     if (to === 'unbilled') { stopped(v); to = v.status; }
+    const back = to === 'noshow' && reopen(D().bills[v.group || id]);
     const next1 = toDo(v)[0], owes = !next1 && all.some(x => x.status === 'unbilled'), over = ['unbilled', 'done'].includes(to);
     if (over && owes && care()) state.news = id;
-    if (owes && over && then) { const was = before; next = () => { toast(`${v.patient}: treatment finished.`); before = was; }; location.hash = `checkout/${bill(id).id}`; return; }
-    after1(over && next1 ? `${v.patient}: ${v.service} finished. Next is ${staff(next1.who).short}, ${next1.service}.` : `${v.patient}: ${{ here: 'arrived', now: 'treatment started', unbilled: care() ? 'treatment finished. The front desk takes the payment' : 'treatment finished, ready to pay', done: v.pack ? 'treatment finished, one package session used' : 'treatment finished', noshow: 'marked as no-show', booked: 'confirmed' }[to]}.`, id, over && owes && !care() ? `checkout/${bill(id).id}` : '');
+    const too = to === 'now' && D().visits.find(x => x.id !== id && x.who === v.who && x.status === 'now');
+    if (owes && over && then) { const was = before; goTo(`checkout/${bill(id).id}`, () => { toast(`${v.patient}: treatment finished.`); before = was; }); return; }
+    after1(over && next1 ? `${v.patient}: ${v.service} finished. Next is ${staff(next1.who).short}, ${next1.service}.` : `${v.patient}: ${{ here: 'arrived', now: `treatment started.${too ? ` ${too.patient} is still in treatment too` : ''}`, unbilled: care() ? 'treatment finished. The front desk takes the payment' : 'treatment finished, ready to pay', done: v.pack ? 'treatment finished, one package session used' : 'treatment finished', noshow: `marked as no-show${back ? `. They already paid ${peso(back)}` : ''}`, booked: 'confirmed' }[to]}.`, id, (over && owes || back) && !care() ? `checkout/${bill(id).id}` : '');
+  };
+  // Saying yes to an online request: the patient gets a record, what they agreed to is kept, and a package they already paid for is used
+  const acceptWeb = v => {
+    if (!v.online || v.yes1) return; v.yes1 = 1; const p = byName(v.patient) || addPerson({ name: v.patient, phone: v.phone, source: v.from }); if (v.wa) p.wa = true; if (v.wa && v.offers) p.offers = true;
+    const k = !v.pack && packFor(v.patient, sidOf(v), dayOf(v.id)); if (k) Object.assign(v, { pack: k.id, price: 0, pay: 'Uses one package session' });
   };
   const takeOut = id => { const i = dayOf(id), l = dayVisits(i); return l.splice(l.findIndex(v => v.id === id), 1)[0]; };
   const cancelVisit = (id, whole) => {
     before = JSON.stringify(state);
     const i = dayOf(id), v = visit(id), all = partsOf(v), gone = whole ? all.filter(x => ['booked', 'unsure', 'here'].includes(x.status)) : [v];
     if (all.length === gone.length) D().tasks = D().tasks.filter(t => !(t.visit === (v.group || id) && t.kind === 'discount'));
-    tellDesk('cancelled', v, `${v.service}, ${whenOf(v)}`, gone.length < all.length); splitOff(gone); gone.forEach(x => D().cancelled.push({ ...takeOut(x.id), day: i }));
-    after1(gone.length > 1 ? `Cancelled ${v.patient}, ${gone.length} treatments. The times are free again.` : `Cancelled ${v.patient}, ${clock(v.t)}. The time is free again.`);
+    tellDesk('cancelled', v, gone.map(x => `${x.service}, ${whenOf(x)}`).join('<br>'), gone.length < all.length); if (all.length === gone.length) keepMoney(v); const key = v.group || v.id, rest1 = all.find(x => !gone.includes(x)); splitOff(gone); const b = D().bills[rest1 ? rest1.group || rest1.id : key]; gone.forEach(x => D().cancelled.push({ ...takeOut(x.id), day: i })); const back = b && reopen(b);
+    after1(`Cancelled ${v.patient}, ${gone.length > 1 ? `${gone.length} treatments. The times are` : `${clock(v.t)}. The time is`} free again.${back ? ` They already paid ${peso(back)}.` : ''}`, '', back ? `checkout/${b.id}` : '');
   };
   // Puts a booking in another place: another time, another person or another day
   const putAt = (v, day, { t, who, room }) => {
@@ -533,7 +549,9 @@
   // The front desk's next job: people whose treatment is finished
   const payStrip = () => { const l = toPay().filter(want); return l.length && !shutDay() ? `<div class="ready" role="group" aria-label="Ready to pay"><span class="lab">Ready to pay</span>${l.slice(0, 3).map(b => `<a class="guest owes" href="#checkout/${b.id}"><span class="ring"><i>${b.patient ? initials(b.patient) : '–'}</i></span><span><b>${esc(b.patient ? b.patient.split(' ').slice(0, 2).join(' ') : 'No name')}</b><small>${peso(want(b))}</small></span>${icon('chevron-right')}</a>`).join('')}${l.length > 3 ? `<a class="btn" href="#checkout">+${l.length - 3} more</a>` : ''}</div>` : ''; };
   // People who booked by themselves and wait for an answer
-  const webStrip = () => { const l = SPAN.filter(i => i >= 0).flatMap(i => dayVisits(i).filter(v => v.online && v.status === 'unsure').map(v => ({ v, i }))); return l.length ? `<div class="ready web" role="group" aria-label="Booked online, to confirm"><span class="lab">Booked online</span>${l.slice(0, 3).map(({ v, i }) => `<button class="guest here" data-visit="${v.id}"><span class="ring"><i>${initials(v.patient)}</i></span><span><b>${esc(v.patient.split(' ').slice(0, 2).join(' '))}</b><small>${i ? `${DATES[i].wd} ${DATES[i].n}` : 'Today'}, ${clock(v.t)}</small></span>${icon('chevron-right')}</button>`).join('')}${l.length > 3 ? `<span class="lab">+${l.length - 3} more</span>` : ''}</div>` : ''; };
+  const webAsks = () => SPAN.filter(i => i >= 0).flatMap(i => dayVisits(i).filter(v => v.online && v.status === 'unsure').sort((a, b) => a.t - b.t).map(v => ({ v, i })));
+  const openWeb = () => { $('panel').innerHTML = `<div class="panel">${panelHead('Booked online')}<div class="pbody"><ul class="lines">${webAsks().map(({ v, i }) => `<li><button class="line person" data-visit="${v.id}">${face(v.patient)}<span class="what"><strong>${esc(v.patient)}</strong><small>${i ? DATES[i].full : 'Today'}, ${clock(v.t)}. ${esc(v.service)}</small></span>${icon('chevron-right')}</button></li>`).join('')}</ul></div></div>`; show(true); };
+  const webStrip = () => { const l = webAsks(); return l.length ? `<div class="ready web" role="group" aria-label="Booked online, to confirm"><span class="lab">Booked online</span>${l.slice(0, 3).map(({ v, i }) => `<button class="guest here" data-visit="${v.id}"><span class="ring"><i>${initials(v.patient)}</i></span><span><b>${esc(v.patient.split(' ').slice(0, 2).join(' '))}</b><small>${i ? `${DATES[i].wd} ${DATES[i].n}` : 'Today'}, ${clock(v.t)}</small></span>${icon('chevron-right')}</button>`).join('')}${l.length > 3 ? `<button class="btn" id="web-all" data-do="weblist">+${l.length - 3} more</button>` : ''}</div>` : ''; };
   const appointments = () => {
     const i = state.date, d = DATES[i], l = dayVisits(i), view = viewNow(), left = toRemind().length, gone = D().cancelled.filter(v => v.day === i);
     return `<div class="bar ahead"><div class="popper pick">${when(i, 'Appointments')}<button id="pickday" data-pop="month" aria-haspopup="true" aria-expanded="${pop === 'month'}" aria-label="Choose another date">${icon('chevron-down')}</button>${pop === 'month' ? `<div class="pop" role="group" aria-label="Choose a date">${month(i, 'date')}</div>` : ''}</div>
@@ -541,7 +559,7 @@
       <div class="segs">${view === 'cal' && !d.shut ? `<div class="seg" role="group" aria-label="Columns"><button id="v-staff" data-do="bystaff" aria-pressed="${!byRoom()}" aria-label="By staff member">${icon('users')}<span class="word">Staff</span></button><button id="v-room" data-do="byroom" aria-pressed="${byRoom()}" aria-label="By room">${icon('door-open')}<span class="word">Rooms</span></button></div>` : ''}<div class="seg" role="group" aria-label="Show as"><button id="v-cal" data-do="cal" aria-pressed="${view === 'cal'}" aria-label="Calendar">${icon('calendar-days')}<span class="word">Calendar</span></button><button id="v-list" data-do="list" aria-pressed="${view === 'list'}" aria-label="List">${icon('list')}<span class="word">List</span></button></div></div></div>
       <button class="btn main" id="new" data-do="new" aria-label="New appointment">${icon('calendar-plus')}<span>New<span class="more"> appointment</span></span></button>${strip7(i)}</div>
       ${d.shut ? `<section class="shut"><h2>Closed for ${d.shut}</h2><p>${i < 0 ? 'Nobody was booked on this day.' : 'Nobody can be booked on this day.'}</p><button class="btn" data-date="${i + 1}">Go to ${DATES[i + 1].full}</button></section>` : (i ? '' : `<div class="strips">${owner() ? '' : callStrip()}${payStrip()}${webStrip()}</div>`) + (view === 'cal' ? calendar() : dayList())}
-      ${gone.length ? `<details><summary>Cancelled (${gone.length})</summary><ul class="log">${gone.map(v => `<li><time>${clock(v.t)}</time><span>${byName(v.patient) ? `<a href="#patients/${byName(v.patient).id}">${esc(v.patient)}</a>` : esc(v.patient)}, ${esc(v.service)}</span></li>`).join('')}</ul></details>` : ''}${practice()}`;
+      ${gone.length ? `<details><summary>Cancelled (${gone.length})</summary><ul class="log">${gone.map(v => `<li><time>${clock(v.t)}</time><span>${byName(v.patient) ? `<a href="#patients/${byName(v.patient).id}">${esc(v.patient)}</a>` : esc(v.patient)}, ${esc(v.service)}${!care() && !byName(v.patient) && v.phone ? `, ${esc(v.phone)}` : ''}</span></li>`).join('')}</ul></details>` : ''}${practice()}`;
   };
   // On a phone the week can also be swiped
   let swipe = null;
@@ -641,8 +659,8 @@
   let openList = ''; // the id of the field whose list is open
   const isNumber = q => /^[\d\s+()-]{3,}$/.test(q);
   const nameRows = (id, val) => {
-    if (openList !== id) return ''; const [, key, add] = LISTS[id], q = (val || '').trim(), l = (q ? seek(q) : [...D().people]).sort((a, b) => a.name.localeCompare(b.name)), same = l.some(p => p.name.toLowerCase() === q.toLowerCase());
-    if (!l.length && !add) return ''; const plus = add && q && !same ? `<li><button type="button" class="addnew" data-do="${add}">${icon('user-plus')}<span><b>Add as a new patient</b><small>${isNumber(q) ? 'With the number ' : ''}${esc(q)}</small></span></button></li>` : '';
+    if (openList !== id) return ''; const [, key, add] = LISTS[id], q = (val || '').trim(), l = (q ? seek(q) : [...D().people]).sort((a, b) => a.name.localeCompare(b.name)), same = !!named(q);
+    if (!l.length && !add) return ''; const plus = add && q && !(same && add !== 'bknew') ? `<li><button type="button" class="addnew" data-do="${add}">${icon('user-plus')}<span><b>${same ? 'Somebody else with this name' : 'Add as a new patient'}</b><small>${isNumber(q) ? 'With the number ' : ''}${esc(q)}</small></span></button></li>` : '';
     return `<ul class="found folks ${q ? 'typed' : ''}">${l.slice(0, 60).map(p => `<li><button type="button" data-${key}="${p.id}"><b>${esc(p.name)}</b><small>${p.phone}. ${esc(lastSeen(p))}</small></button></li>`).join('')}${plus}</ul>`;
   };
   const nameField = (id, val, more = '') => `<div class="combo"><input type="text" id="${id}" value="${esc(val || '')}" role="combobox" aria-expanded="${openList === id}" aria-controls="${LISTS[id][0]}" aria-autocomplete="list" autocomplete="off" placeholder="Choose or type a name" ${more}><button type="button" class="dropall" data-names="${id}" tabindex="-1" aria-label="Show all patients">${icon('chevron-down')}</button><div class="under" id="${LISTS[id][0]}">${nameRows(id, val)}</div></div>`;
@@ -701,11 +719,11 @@
     const who = (x, k) => { const s = service(x.sid), n = k || ''; return s.who.length > 1 ? `<fieldset class="field"><legend>With${few ? ` <span>(${s.name})</span>` : ''}</legend><div class="picks">${['any', ...s.who].map(w => `<label><input type="radio" name="who${n}" id="w${n}-${w}" value="${w}"${w === x.who ? ' checked' : ''}><span>${w === 'any' ? 'Anyone free' : staff(w).short}</span></label>`).join('')}</div></fieldset>` : ''; };
     $('panel').innerHTML = `<form class="panel" id="book" novalidate autocomplete="off">${panelHead(move ? `Move ${esc(bk.name)}` : join ? `One more for ${esc(firstOf({ patient: bk.name }))}` : 'New appointment')}<div class="pbody">
       ${move ? `<p>${l.map(x => service(x.sid).name).join(' and ')}, now on ${dayOf(bk.id) ? DATES[dayOf(bk.id)].full : 'today'} at ${clock(visit(bk.ids[0]).t)}.</p>` : join ? '' : `<div class="field">${bk.known ? `<label>Patient</label><div class="chosen"><div><b>${esc(bk.name)}</b><small>${esc(bk.phone)}</small></div><button type="button" class="btn plain" data-do="change">Change</button></div>` : `<label for="bk-name">Patient</label>${nameField('bk-name', bk.name, `${bad('name')}${bad('pick')}`)}${err('name', 'Choose a patient, or type the name of a new one.')}${err('pick', 'Choose the patient from the list, or add a new patient.')}`}</div>
-      <div class="field" id="bk-new"${freshName() ? '' : ' hidden'}><label for="bk-phone">Mobile number <span>(new patient)</span></label><input type="tel" id="bk-phone" value="${esc(bk.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number with 11 digits.')}${bk.err === 'twin' ? `<div class="answer no" role="alert"><p>${icon('triangle-alert')}<span>This number belongs to ${esc(twin('', bk.phone).name)}.</span></p><button type="button" class="btn" data-known="${twin('', bk.phone).id}">Use ${esc(twin('', bk.phone).name)}</button></div>` : ''}${waTicks('bk', bk)}</div>`}
+      <div class="field" id="bk-new"${freshName() ? '' : ' hidden'}><label for="bk-phone">Mobile number <span>(new patient)</span></label><input type="tel" id="bk-phone" value="${esc(bk.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number, like 0917 123 4567.')}${bk.err === 'twin' ? `<div class="answer no" role="alert"><p>${icon('triangle-alert')}<span>This number belongs to ${esc(twin('', bk.phone).name)}.</span></p><button type="button" class="btn" data-known="${twin('', bk.phone).id}">Use ${esc(twin('', bk.phone).name)}</button></div>` : ''}${waTicks('bk', bk)}</div>`}
       ${move ? '' : `<div class="field" id="bk-pick">${l.length && !(at === 0 && picking && !few) ? `<label>Treatment${few ? 's' : ''}</label>${l.map((x, k) => picking && k === at ? '' : card(x, k)).join('')}` : ''}${picking ? picker : join ? '' : `<button type="button" class="btn plain more1" id="bk-add" data-do="addtreat">${icon('plus')}Add another treatment</button>`}</div>`}
       <div class="two field"><div><label for="bk-day">Day</label><button type="button" class="pickd" id="bk-day" data-pop="bkday" aria-expanded="${pop === 'bkday'}"${join ? ' disabled' : ''}>${bk.day ? `${DATES[bk.day].wd} ${date(DATES[bk.day].iso).replace(/ \d{4}$/, '')}` : 'Today'}${icon('chevron-down')}</button></div><div><label for="bk-time">Time</label><select id="bk-time"${bad('time')}><option value="">Choose</option>${times.map(t => `<option value="${t}"${t === bk.t ? ' selected' : ''}>${clock(t)}</option>`).join('')}</select></div>${pop === 'bkday' ? `<div class="inmonth">${month(bk.day, 'bkday')}</div>` : ''}</div>${err('time', a?.why ? 'That time is taken. Pick one of the free times.' : 'Choose a time.')}
       ${l.map(who).join('')}<div class="field" aria-live="polite">${answer()}</div>
-      ${fixed ? '' : `<fieldset class="field" id="bk-from"${bad('from')}><legend>How did they book?${bk.known ? ' <span>(optional)</span>' : ''}</legend><div class="picks">${SOURCES.map((x, k) => `<label><input type="radio" name="from" id="fr-${k}" value="${x}"${x === bk.from ? ' checked' : ''}><span>${x}</span></label>`).join('')}</div>${err('from', 'Tap one. It shows the owner what brings new patients.')}${arrives() ? `<p class="uses">${icon('door-open')}They are here, so this checks them in too.</p>` : ''}</fieldset>
+      ${fixed ? '' : `<fieldset class="field" id="bk-from"${bad('from')}><legend>How did they book?${bk.known ? ' <span>(optional)</span>' : ''}</legend><div class="picks">${SOURCES.map((x, k) => `<label><input type="radio" name="from" id="fr-${k}" value="${x}"${x === bk.from ? ' checked' : ''}><span>${x}</span></label>`).join('')}</div>${err('from', 'Tap one. It shows the owner what brings new patients.')}${arrives() ? `<p class="uses">${icon('door-open')}They are here, so this checks them in too.</p>` : ''}${bk.jumped && !bk.day && bk.from === 'Walk-in' ? `<p class="uses">${icon('calendar-days')}A walk-in is for today, so the day is now today.</p>` : ''}</fieldset>
       <label for="bk-note">Note <span>(optional)</span></label><textarea id="bk-note">${esc(bk.note)}</textarea>`}</div>
       <div class="pfoot"><button class="btn main big" id="bk-save">${go}</button></div></form>`;
     $('panel').scrollTop = keep;
@@ -727,15 +745,18 @@
     if (bk.sid) { bk.who = ok(bk).who; bk.more = bk.more.map(ok); }
     if (!bk.day && bk.t != null && bk.t < NOW) bk.t = null;
     // A walk-in without a time yet gets the first free one today
-    if ((change.from || change.sid || change.more) && bk.from === 'Walk-in' && bk.t == null && bk.sid) { const day = bk.day; bk.day = 0; const f = soon3()[0]; if (f) bk.t = f.t; else bk.day = day; }
+    if ((change.from || change.sid || change.more) && bk.from === 'Walk-in' && bk.t == null && bk.sid) { const day = bk.day; bk.day = 0; const f = soon3()[0]; if (f) { bk.t = f.t; bk.jumped = !!day; } else bk.day = day; }
     state.date = bk.day;
     drawBook(focusId || document.activeElement?.id); draw();
   };
   const saveBook = () => {
-    const l = items(), a = verdict(), fail = (k, id) => { bk.err = k; drawBook(id); $(id)?.scrollIntoView({ block: 'center' }); }, name = bk.name.trim().replace(/\s+/g, ' '), fresh1 = bk.mode === 'new';
+    const l = items(), fail = (k, id) => { bk.err = k; drawBook(id); $(id)?.scrollIntoView({ block: 'center' }); }, fresh1 = bk.mode === 'new'; let name = bk.name.trim().replace(/\s+/g, ' ');
+    if (fresh1 && !bk.known && !bk.fresh && named(name)) { const p = named(name); name = p.name; Object.assign(bk, { name, known: true, phone: p.phone }); }
+    if (fresh1 && !bk.known && named(name) && mobile(bk.phone) && !twin('', bk.phone)) name = another(name);
+    const a = verdict();
     if (!name || fresh1 && !bk.known && !/\p{L}/u.test(name)) return fail('name', 'bk-name');
-    if (fresh1 && !bk.known) { const same = byName(name) || D().people.find(p => p.name.toLowerCase() === name.toLowerCase()); if (same) Object.assign(bk, { name: same.name, known: true, phone: same.phone }); else if (!freshName()) return fail('pick', 'bk-name'); }
-    if (fresh1 && !bk.known && bk.phone.replace(/\D/g, '').length !== 11) return fail('phone', 'bk-phone');
+    if (fresh1 && !bk.known && !freshName()) return fail('pick', 'bk-name');
+    if (fresh1 && !bk.known) { if (!mobile(bk.phone)) return fail('phone', 'bk-phone'); bk.phone = mobile(bk.phone); }
     if (fresh1 && !bk.known) { if (twin('', bk.phone)) return fail('twin', 'bk-phone'); }
     if (!l.length) return fail('service', 'bk-service');
     if (!a.list) return fail('time', 'bk-time');
@@ -757,7 +778,8 @@
       if (with1) { with1.group ||= with1.id; first.group = with1.group; } else if (few) made.forEach(v => { v.group = first.id; });
       said = with1 ? `Added ${first.service} for ${name}, ${clock(first.t)} with ${staff(first.who).short}.` : here ? `${name} is booked and checked in, ${clock(first.t)} with ${staff(first.who).short}.` : `Booked ${name}${few ? `, ${made.length} treatments` : ''}, ${when}.`;
     }
-    if (bk.mode === 'new') tellDesk('new', first);
+    if (bk.mode === 'new') tellDesk('new', first); if (bk.join) tellDesk('added', first);
+    const c = bk.call && D().calls.find(x => x.id === bk.call); if (c) Object.assign(c, { done: NOW, by: by(), said: `${c.said ? c.said + '. ' : ''}Booked for ${when}.` });
     state.date = day; bk = null;
     after1(said, first.id);
   };
@@ -779,7 +801,7 @@
   });
   const onScreen = all => [...all].find(e => e.getClientRects().length); // the one that is on the screen
   const shutPop = () => { const all = [...document.querySelectorAll(`[data-pop="${pop}"]`)]; pop = ''; document.querySelectorAll('.pop').forEach(x => x.remove()); all.forEach(t => t.setAttribute('aria-expanded', 'false')); return onScreen(all); };
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop && pop !== 'bkday') { e.preventDefault(); shutPop()?.focus(); return; } if (e.key === 'Escape' && $('panel').open && $('panel').classList.contains('beside')) $('panel').close(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop === 'bkday') { e.preventDefault(); pop = ''; drawBook('bk-day'); return; } if (e.key === 'Escape' && pop) { e.preventDefault(); shutPop()?.focus(); return; } if (e.key === 'Escape' && $('panel').open && $('panel').classList.contains('beside')) $('panel').close(); });
 
   /* ---------- Dragging an appointment to another time, person or day ---------- */
   const mayDrag = v => !care() && state.date >= 0 && MOVES.includes(v.status);
@@ -841,7 +863,7 @@
     if (!plan1) return back();
     if (plan1.why) { back(); return toast(`Not moved. ${plan1.why}`, '', 1); }
     if (day === d.from && d.t === v.t && d.who === v.who && (!d.room || d.room === v.room)) return;
-    if (tour) { tour.used = 1; tourEl.classList.add('used'); } before = JSON.stringify({ ...state, date: d.from }); if (day !== d.from) splitOff(vs); const moved1 = day !== d.from || d.t !== v.t; vs.forEach((x, k) => putAt(x, day, plan1.list[k])); if (moved1) tellDesk('moved', v);
+    if (tour) { tour.used = 1; tourEl.classList.add('used'); } before = JSON.stringify({ ...state, date: d.from }); if (day !== d.from) splitOff(vs); const moved1 = day !== d.from || d.t !== v.t || d.who !== v.who; vs.forEach((x, k) => putAt(x, day, plan1.list[k])); if (moved1) tellDesk('moved', v);
     after1(`Moved ${v.patient}${vs.length > 1 ? `, ${vs.length} treatments,` : ''} to ${day ? DATES[day].full : 'today'}, ${clock(v.t)} ${d.room ? `in ${roomSay(v.room)}` : `with ${staff(v.who).short}`}.`, v.id);
   });
   addEventListener('click', e => { if (Date.now() - dropped < 120) { e.stopPropagation(); e.preventDefault(); } }, true); // letting go is not a tap
@@ -855,22 +877,22 @@
   });
 
   /* ---------- Reminders for tomorrow ---------- */
-  const toRemind = () => dayVisits(1).filter(v => partsOf(v)[0] === v && !D().reminded[v.id]); // one message for each person
+  const comes = () => dayVisits(1).filter(v => partsOf(v)[0] === v && !(v.online && v.status === 'unsure')), toRemind = () => comes().filter(v => !D().reminded[v.id]); // one message for each person. An online request needs a yes first
   // No treatment names: other people may see the patient's phone.
   const WORDS = 'Hi {name}, this is Max Beaut Alabang. We look forward to seeing you tomorrow, {day}, at {time}. Please reply YES to confirm, or tell us if you need another time.';
   const firstOf = v => v.patient.split(' ')[0];
   const fill = (w, v) => w.replace(/\{(name|day|time)\}/g, (_, k) => ({ name: firstOf(v), day: DATES[1].full, time: clock(v.t) })[k]);
   // Edits are kept with blanks for the name, day and time, so they stay right if the visit moves or the wording is used for everyone.
-  const blanks = (text, v) => text.split(DATES[1].full).join('{day}').split(clock(v.t)).join('{time}').replace(new RegExp(`(?<!\\p{L})${firstOf(v).replace(/[^\p{L}\d]/gu, '\\$&')}(?!\\p{L})`, 'gu'), '{name}');
+  const blanks = (text, v) => text.split(DATES[1].full).join('{day}').split(clock(v.t)).join('{time}').replace(new RegExp(`(?<!\\p{L})${firstOf(v).replace(/[\\^$.*+?()[\]{}|\/]/g, '\\$&')}(?!\\p{L})`, 'gu'), '{name}');
   const shared = () => D().wording || WORDS;
   const words = v => fill(D().texts[v.id] ?? shared(), v);
   const agreed = v => !!(byName(v.patient) || v).wa, waLeft = () => toRemind().filter(agreed);
   let rmOpen = null;
   const openRemind = focusId => {
-    const l = dayVisits(1).filter(v => partsOf(v)[0] === v).sort((a, b) => a.t - b.t), sent = l.filter(v => D().reminded[v.id]).length;
+    const l = comes().sort((a, b) => a.t - b.t), sent = l.filter(v => D().reminded[v.id]).length;
     if (!l.some(v => v.id === rmOpen)) rmOpen = (toRemind().sort((a, b) => a.t - b.t)[0] || l[0])?.id;
     $('panel').innerHTML = `<div class="panel">${panelHead('Remind tomorrow’s patients')}<div class="pbody">${l.length ? `<div class="sent"><span class="pips" aria-hidden="true">${l.map(v => `<i class="${D().reminded[v.id] ? 'on' : ''}"></i>`).join('')}</span>${sent} of ${l.length} done</div>${waLeft().length ? `<button class="btn main big waall" id="wa-all" data-do="waall">${icon('message-circle')}Send ${waLeft().length > 1 ? `all ${waLeft().length}` : 'the last one'} on WhatsApp</button>` : ''}
-      <ul class="remind">${l.map(v => { const on = v.id === rmOpen, did = D().reminded[v.id], own = D().texts[v.id] != null; return `<li class="${on ? 'open' : ''}"><button class="line" id="o-${v.id}" data-rm="${v.id}" aria-expanded="${on}"><span class="mark ${did ? 'did' : ''}">${did ? icon('check') : initials(v.patient)}</span><span class="what"><strong>${esc(v.patient)}</strong><small>${clock(v.t)}, ${esc(v.phone || byName(v.patient)?.phone || '')}</small></span>${v.status === 'unsure' ? '<span class="tag warn">Not confirmed</span>' : did ? `<span class="tag ok">${did === 'wa' ? 'Sent' : 'Copied'}</span>` : agreed(v) ? '' : '<span class="tag">No WhatsApp</span>'}</button>
+      <ul class="remind">${l.map(v => { const on = v.id === rmOpen, did = D().reminded[v.id], own = D().texts[v.id] != null; return `<li class="${on ? 'open' : ''}"><button class="line" id="o-${v.id}" data-rm="${v.id}" aria-expanded="${on}"><span class="mark ${did ? 'did' : ''}">${did ? icon('check') : initials(v.patient)}</span><span class="what"><strong>${esc(v.patient)}</strong><small>${clock(v.t)}, ${esc(v.phone || byName(v.patient)?.phone || '')}${v.status === 'unsure' && !agreed(v) && !did ? ', no WhatsApp' : ''}</small></span>${v.status === 'unsure' ? '<span class="tag warn">Not confirmed</span>' : did ? `<span class="tag ok">${did === 'wa' ? 'Sent' : 'Copied'}</span>` : agreed(v) ? '' : '<span class="tag">No WhatsApp</span>'}</button>
         ${on ? `<div class="edit"><label for="rm-text">Message <span>(you can change it)</span></label><textarea id="rm-text" rows="6" aria-describedby="copy-err">${esc(words(v))}</textarea><p class="err" id="copy-err" role="alert"></p>
         ${agreed(v) ? did === 'wa' ? '' : `<button class="btn big" id="wa-${v.id}" data-wa="${v.id}">${icon('message-circle')}Send on WhatsApp</button>` : `<p class="hintline">${icon('phone')}<span>Has not agreed to WhatsApp messages. Call, or ask first.</span></p>${byName(v.patient) ? `<button class="btn big" id="wy-${v.id}" data-agree="${v.id}">Agrees now</button>` : ''}`}<button class="btn big ${agreed(v) ? 'plain' : ''}" id="r-${v.id}" data-copy="${v.id}">${icon('copy')}${did === true ? 'Copy again' : 'Copy message'}</button><div class="own" id="rm-own"${own ? '' : ' hidden'}><button class="btn" data-do="wordall">Use this wording for everyone</button><button class="btn plain" data-do="wordback">Undo my changes</button></div>
         ${v.status === 'unsure' && did ? `<button class="btn big" data-yes="${v.id}">They said yes</button>` : ''}</div>` : ''}</li>`; }).join('')}</ul>${D().wording ? '<button class="btn plain wide" data-do="wordfirst">Go back to the original wording</button>' : ''}<p class="note">A copied message can go into Viber, Messenger or a text. In this practice version nothing is really sent.</p>` : '<p>Nobody is booked for tomorrow yet.</p>'}</div></div>`;
@@ -883,14 +905,14 @@
     const v = visit(rmOpen), w = blanks(e.target.value, v); if (w === shared()) delete D().texts[v.id]; else D().texts[v.id] = w;
     $('rm-own').hidden = D().texts[v.id] == null; $('copy-err').textContent = '';
   });
-  const sendWa = ids => { const empty = ids.find(id => !words(visit(id)).trim()); if (empty) { rmOpen = empty; again('rm-text'); $('copy-err').textContent = 'The message is empty. Write something first.'; return; } ids.forEach(id => { D().reminded[id] = 'wa'; }); ping('good'); rmOpen = (toRemind().sort((a, b) => a.t - b.t)[0] || visit(rmOpen)).id; again('o-' + rmOpen); };
-  document.addEventListener('click', e => { const x = e.target.closest?.('[data-wa]'), y = e.target.closest?.('[data-agree]'); if (x) sendWa([x.dataset.wa]); if (y) { byName(visit(y.dataset.agree).patient).wa = true; again('wa-' + y.dataset.agree); } });
+  const sendWa = ids => { const empty = ids.find(id => !words(visit(id)).trim()); if (empty) { rmOpen = empty; again('rm-text'); $('copy-err').textContent = 'The message is empty. Write something first.'; return; } hideToast(); ids.forEach(id => { D().reminded[id] = 'wa'; }); ping('good'); rmOpen = (toRemind().sort((a, b) => a.t - b.t)[0] || visit(rmOpen)).id; again('o-' + rmOpen); };
+  document.addEventListener('click', e => { const x = e.target.closest?.('[data-wa]'), y = e.target.closest?.('[data-agree]'); if (x) sendWa([x.dataset.wa]); if (y) { hideToast(); byName(visit(y.dataset.agree).patient).wa = true; again('wa-' + y.dataset.agree); } });
   const copyFor = async id => {
     const text = words(visit(id)); let ok = false;
     if (!text.trim()) { $('copy-err').textContent = 'The message is empty. Write something first.'; return $('rm-text').focus(); }
     try { await navigator.clipboard.writeText(text); ok = true; } catch { $('rm-text').select(); try { ok = document.execCommand('copy'); } catch {} }
     if (!ok) { $('copy-err').textContent = 'This browser blocked copying. The message is selected, so copy it by hand.'; return $('rm-text').select(); }
-    D().reminded[id] ||= true;
+    hideToast(); D().reminded[id] ||= true;
     // Someone who has not confirmed stays open, so "They said yes" is right there. Otherwise go on to the next person.
     const nxt = visit(id).status === 'unsure' ? null : toRemind().sort((a, b) => a.t - b.t)[0]; if (nxt) rmOpen = nxt.id;
     again('r-' + rmOpen);
@@ -902,9 +924,12 @@
   const WEBCATS = MENU.filter(g => !g.med), NOTWEB = MENU.filter(g => g.med).map(g => g.cat);
   const offeredOnline = () => SERVICES.filter(s => s.cat && !s.med && !D().online.hide.includes(s.id)), wdOf = i => new Date(DATES[i].iso).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'long' });
   const webText = (v, i) => `Hi ${firstOf(v)}, this is Max Beaut Alabang. Your appointment is confirmed for ${i ? DATES[i].full : 'today'} at ${clock(v.t)}. If you need another time, please tell us.`;
+  // Copies first and never waits, so a second tap finds nothing left to do
+  const copied = (text, from) => { let ok = false; const x = from || Object.assign(document.createElement('textarea'), { value: text }); if (!from) document.body.append(x); try { x.select(); ok = document.execCommand('copy'); } catch {} if (!from) x.remove(); try { navigator.clipboard?.writeText(text).catch(() => {}); ok ||= !!navigator.clipboard; } catch {} return ok; };
+  const declineWeb = id => { const v = visit(id); if (v?.status !== 'unsure') return; const i = dayOf(id), n = v.patient, ok = copied(`Hi ${firstOf(v)}, this is Max Beaut Alabang. Sorry, we cannot take your appointment ${i ? `on ${DATES[i].full}` : 'today'} at ${clock(v.t)}. Which other day or time suits you?`); cancelVisit(id, 1); toast(`Declined ${n}.${ok ? ' The message is copied, so paste it to the patient.' : ' Now tell the patient.'}`); };
+  document.addEventListener('click', e => { const n = e.target.closest?.('[data-webno]'), w = e.target.closest?.('[data-webis]'); if (n) declineWeb(n.dataset.webno); if (w) { const [id, pid1] = w.dataset.webis.split(' '), p = person(pid1); hideToast(); partsOf(visit(id)).forEach(v => { v.patient = p.name; }); const b = bill(id); if (b) b.patient = p.name; openVisit(id); draw(); } });
   const confirmWeb = async id => {
-    const text = $('on-text').value; let ok = false;
-    try { await navigator.clipboard.writeText(text); ok = true; } catch { $('on-text').select(); try { ok = document.execCommand('copy'); } catch {} }
+    if (visit(id)?.status !== 'unsure') return; const ok = copied($('on-text').value, $('on-text'));
     setStatus(id, 'booked'); toast(`${visit(id).patient} is confirmed.${ok ? ' The message is copied, so paste it to the patient.' : ' Now tell the patient.'}`);
   };
   const shown = (n, all) => n === all ? all === 1 ? 'Shown' : `All ${all} shown` : n ? `${n} of ${all} shown` : 'Hidden';
@@ -921,19 +946,19 @@
       <section class="card" id="ol-doc"><h2>Only after a consultation</h2><ul class="tags1">${NOTWEB.map(n => `<li>${n}</li>`).join('')}</ul><p class="note">These need the doctor’s assessment and a signed consent, so patients book a consultation first.</p></section>
       <section class="card" id="ol-price"><ul class="flips">${flip('prices', o.prices, 'Show prices', 'Patients see the price of each treatment')}</ul></section></div></div>${practice()}`; };
   document.addEventListener('click', e => {
-    const f = e.target.closest?.('[data-flip]'), y = e.target.closest?.('[data-webyes]'); if (y) confirmWeb(y.dataset.webyes); if (!f) return;
+    const f = e.target.closest?.('[data-flip]'), y = e.target.closest?.('[data-webyes]'); if (y) confirmWeb(y.dataset.webyes); if (!f) return; hideToast();
     const k = f.dataset.flip, o = D().online, on = f.getAttribute('aria-checked') !== 'true'; f.setAttribute('aria-checked', on); // only the switch changes, nothing is redrawn
     if (k === 'on' || k === 'prices') o[k] = +on; else { o.hide = on ? o.hide.filter(x => x !== k) : [...o.hide, k]; const g = f.closest('.grp'), l = [...g.querySelectorAll('.flip')]; g.querySelector('summary small').textContent = shown(l.filter(x => x.getAttribute('aria-checked') === 'true').length, l.length); }
   });
 
   // The patient chooses a treatment, a day and a time. Only times that really work are shown, and never why another one is taken.
-  let obk = { sid: '', day: null, t: null, from: 0, name: '', phone: '', wa: false, offers: false, err: '', done: null };
+  const blankOb = () => ({ sid: '', day: null, t: null, from: 0, name: '', phone: '', wa: false, offers: false, err: '', done: null }); let obk = blankOb();
   const AHEAD = 28, NOTICE = 120; // up to four weeks ahead, at least two hours before
   const freeTimes = (i, s) => { const out = []; if (!DATES[i].shut) for (let t = OPEN; t < CLOSE; t += 30) { if (!i && t < NOW + NOTICE) continue; const who = s.who.find(w => !clash(i, t, s, w)); if (who) out.push({ t, who }); } return out; };
   const openDays = s => Array.from({ length: AHEAD }, (_, i) => i).filter(i => freeTimes(i, s).length);
   const bookPage = () => {
-    const o = D().online, b = obk, s = service(b.sid), top = `<header class="ptop1"><img src="brand/logo.png" alt="Max Beaut Advanced Aesthetics, Alabang" width="104" height="104"><h1 tabindex="-1" id="h1">${b.done ? 'We have your request' : 'Book an appointment'}</h1><ul class="meta"><li>${icon('map-pin')}Parkway Corporate Center, Alabang</li><li>${icon('clock')}${clock(OPEN)} to ${clock(CLOSE)}</li></ul></header>`;
-    const foot = `<footer class="pubfoot"><p>Practice version. Nothing is really booked, so please use a made-up name and number.</p><button class="btn plain" data-do="asdesk">${icon('calendar-days')}See it as the front desk</button><button class="btn plain" data-do="leavebook">${icon('arrow-left')}Back to the app</button></footer>`;
+    const o = D().online, b = obk, s = service(b.sid), top = `<header class="ptop1"><img src="brand/logo.png" alt="Max Beaut Advanced Aesthetics, Alabang" width="104" height="104"><h1 tabindex="-1" id="h1">${b.done ? 'We have your request' : 'Book an appointment'}</h1><ul class="meta"><li>${icon('map-pin')}Parkway Corporate Center, Alabang</li><li>${icon('clock')}${clock(OPEN)} to ${clock(CLOSE)}</li></ul><p class="try1">Practice page. Please use a made-up name and number.</p></header>`;
+    const foot = `<footer class="pubfoot"><p>Practice version. Nothing is really booked.</p>${state.in && care() ? '' : `<button class="btn plain" data-do="asdesk">${icon('calendar-days')}See it as the front desk</button>`}<button class="btn plain" data-do="leavebook">${icon('arrow-left')}Back to the app</button></footer>`;
     const wrap = x => `<div class="pub1">${top}${x}${foot}</div>`;
     if (!o.on || !offeredOnline().length) return wrap(`<section class="card pcard"><h2>Online booking is closed right now</h2><p class="note">Please call or message the clinic instead.</p></section>`);
     if (b.done) return wrap(`<section class="card pcard"><ul class="ticket"><li>${icon('sparkles')}<span><small>Treatment</small><b>${b.done.service}</b></span></li><li>${icon('calendar-days')}<span><small>Day and time</small><b>${b.done.when}</b></span></li><li>${icon('phone')}<span><small>We message you on</small><b>${esc(b.done.phone)}</b></span></li></ul><p class="next1">${icon('message-circle')}<span>The time is kept for you. The clinic sends you a message to confirm it.</span></p><button class="btn big" data-do="bookagain">Book another appointment</button></section>`);
@@ -948,7 +973,7 @@
         ${b.err === 'gone' ? `<p class="err" role="alert">That time was just taken. Please choose another one.</p>` : ''}${part.length ? part.map(([n, x]) => `<h3>${n}</h3><div class="times">${x.map(y => `<button class="btn" id="ot${y.t}" data-ob="t ${y.t}">${clock(y.t)}</button>`).join('')}</div>`).join('') : '<p class="note">No free time this week. Try the next one.</p>'}</section>`);
     }
     const bad = k => b.err === k ? ' aria-invalid="true" aria-describedby="ob-err"' : '', say = (k, x) => b.err === k ? `<p class="err" id="ob-err" role="alert">${x}</p>` : '';
-    return wrap(`${one}${chosen(`${wdOf(b.day)}, ${date(DATES[b.day].iso, 1)}`, clock(b.t), 2)}<form class="card pcard" id="ask1" novalidate><h2>Who is coming?</h2><div class="field"><label for="ob-name">Your name</label><input type="text" id="ob-name" autocomplete="name" value="${esc(b.name)}"${bad('name')}>${say('name', 'Please type your name.')}</div><div class="field"><label for="ob-phone">Mobile number</label><input type="tel" id="ob-phone" autocomplete="tel" placeholder="0917 000 0000" value="${esc(b.phone)}"${bad('phone')}>${say('phone', 'Please type a mobile number with 11 digits.')}</div><div class="field agree"><label class="tick"><input type="checkbox" id="ob-wa"${b.wa ? ' checked' : ''}><span>Remind me on WhatsApp</span></label><label class="tick"><input type="checkbox" id="ob-offers"${b.offers ? ' checked' : ''}${b.wa ? '' : ' disabled'}><span>Also send me offers</span></label></div><button class="btn main big" id="ob-go">Request this time</button><p class="note">We use your number for this appointment, and for what you tick here. You can always say stop.</p></form>`);
+    return wrap(`${one}${chosen(`${wdOf(b.day)}, ${date(DATES[b.day].iso, 1)}`, clock(b.t), 2)}<form class="card pcard" id="ask1" novalidate><h2>Who is coming?</h2><div class="field"><label for="ob-name">Your name</label><input type="text" id="ob-name" autocomplete="name" maxlength="60" value="${esc(b.name)}"${bad('name')}>${say('name', 'Please type your name.')}</div><div class="field"><label for="ob-phone">Mobile number</label><input type="tel" id="ob-phone" autocomplete="tel" placeholder="0917 000 0000" value="${esc(b.phone)}"${bad('phone')}>${say('phone', 'Please type a mobile number, like 0917 123 4567.')}</div><div class="field agree"><label class="tick"><input type="checkbox" id="ob-wa"${b.wa ? ' checked' : ''}><span>Remind me on WhatsApp</span></label><label class="tick"><input type="checkbox" id="ob-offers"${b.offers ? ' checked' : ''}${b.wa ? '' : ' disabled'}><span>Also send me offers</span></label></div>${say('again', 'We already have your request for this time. We will message you.')}${say('many', 'You already asked for 3 times. Please wait for our message first.')}<button class="btn main big" id="ob-go">Request this time</button><p class="note">We use your number for this appointment, and for what you tick here. You can always say stop.</p></form>`);
   };
   const obBack = { 0: { sid: '', cat: null, t: null, day: null }, 1: { sid: '', t: null, day: null }, 2: { t: null } };
   const toDay = () => { const s = service(obk.sid), d = openDays(s), i = d.find(x => x >= obk.from && x < obk.from + 7); obk.day = i ?? null; };
@@ -967,19 +992,26 @@
   document.addEventListener('change', e => { if (e.target.id === 'ob-wa') { obk.wa = e.target.checked; tickOffers('ob', obk); } if (e.target.id === 'ob-offers') obk.offers = e.target.checked; });
   const askFor = () => {
     const s = service(obk.sid), fail = (k, id) => { obk.err = k; draw(id); ping('oops'); };
-    if (!obk.name.trim()) return fail('name', 'ob-name');
-    if (digits(obk.phone).length !== 11) return fail('phone', 'ob-phone');
-    const f = freeTimes(obk.day, s).find(x => x.t === obk.t); if (!f) { obk.t = null; return fail('gone', 'h1'); }
-    const n = digits(obk.phone), phone = `${n.slice(0, 4)} ${n.slice(4, 7)} ${n.slice(7)}`;
-    dayVisits(obk.day).push({ id: 'o' + Date.now().toString(36), t: f.t, len: s.len, who: f.who, patient: obk.name.trim().replace(/\s+/g, ' ').slice(0, 60), phone, service: s.name, short: s.short, price: s.price, pack: '', status: 'unsure', online: 1, wa: obk.wa, offers: obk.offers, from: 'Google Maps', pay: 'To pay on the day', room: roomAt(obk.day, f.t, s) });
+    if (!/\p{L}.*\p{L}/u.test(obk.name)) return fail('name', 'ob-name');
+    const phone = mobile(obk.phone), name = obk.name.trim().replace(/\s+/g, ' ').slice(0, 60); if (!phone) return fail('phone', 'ob-phone');
+    const mine = webAsks().filter(x => x.v.phone === phone); if (mine.some(x => x.i === obk.day && x.v.t < obk.t + s.len && x.v.t + x.v.len > obk.t)) return fail('again', 'ob-go'); if (mine.length > 2) return fail('many', 'ob-go');
+    const f = freeTimes(obk.day, s).find(x => x.t === obk.t); if (!f) { obk.t = null; if (!freeTimes(obk.day, s).length) toDay(); return fail('gone', 'h1'); }
+    // Same name but another number: kept apart until the front desk has asked
+    const like = [...D().people.map(p => ({ n: p.name, ph: p.phone })), ...webAsks().map(x => ({ n: x.v.patient, ph: x.v.phone }))].filter(x => low(core(x.n)) === low(name)), patient = (like.find(x => digits(x.ph) === digits(phone)) || {}).n || (like.length ? another(name) : name);
+    dayVisits(obk.day).push({ id: 'o' + Date.now().toString(36), t: f.t, len: s.len, who: f.who, patient, phone, service: s.name, short: s.short, price: s.price, pack: '', status: 'unsure', online: 1, wa: obk.wa, offers: obk.offers, from: 'Google Maps', pay: 'To pay on the day', room: roomAt(obk.day, f.t, s) });
     obk = { sid: '', day: null, t: null, from: 0, name: '', phone: '', wa: false, offers: false, err: '', done: { service: s.name, when: `${wdOf(obk.day)}, ${date(DATES[obk.day].iso, 1)}, ${clock(f.t)}`, phone } };
-    before = null; draw(); scrollTo(0, 0); $('h1').focus({ preventScroll: true }); ping('good');
+    hideToast(); draw(); scrollTo(0, 0); $('h1').focus({ preventScroll: true }); ping('good');
   };
 
   /* ---------- Patients ---------- */
   const person = id => D().people.find(p => p.id === id);
   const byName = n => D().people.find(p => p.name === n);
   const digits = s => s.replace(/\D/g, '');
+  // A Philippine mobile number, also when it is typed as +63 or without the first zero. Anything else gives ''
+  const mobile = s => { if (/[^\d\s+().\/-]/.test(s || '')) return ''; let n = digits(s || '').replace(/^00/, ''); n = /^639\d{9}$/.test(n) ? '0' + n.slice(2) : /^9\d{9}$/.test(n) ? '0' + n : n; return /^09\d{9}$/.test(n) ? `${n.slice(0, 4)} ${n.slice(4, 7)} ${n.slice(7)}` : ''; };
+  // Two people can have the same name. The second one gets a number behind it, so nobody lands in somebody else's record.
+  const low = s => s.trim().replace(/\s+/g, ' ').toLowerCase(), core = n => n.replace(/ \(\d+\)$/, ''), named = n => D().people.find(p => low(p.name) === low(n));
+  const another = n => { const used = new Set([...D().people.map(p => low(p.name)), ...SPAN.filter(i => i >= 0).flatMap(i => dayVisits(i).map(v => low(v.patient)))]); let k = 2; while (used.has(low(`${n} (${k})`))) k++; return `${n} (${k})`; };
   const dayIso = i => new Date(Date.parse(TODAY) + i * 864e5).toISOString().slice(0, 10);
   const date = (iso, long) => new Date(iso).toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: long ? 'long' : 'short', ...(iso.startsWith(TODAY.slice(0, 4)) ? {} : { year: 'numeric' }) }).replace('Sept ', 'Sep ').replace(/Sept$/, 'Sep');
   const visitsOf = p => SPAN.filter(i => i >= 0).flatMap(i => dayVisits(i).filter(v => v.patient === p.name).map(v => ({ v, i }))).sort((a, b) => a.i - b.i || a.v.t - b.v.t);
@@ -1025,12 +1057,13 @@
   };
   // One history for the patient: visits and things they bought. Every line opens.
   const visitCards = p => {
+    const gone1 = v => { const b = v.iso ? null : D().bills[v.group || v.id], n = b && partsOf(v)[0] === v ? -sum(sums(b).pays.filter(x => x.amount < 0)) : 0; return n ? `, ${peso(n)} given back` : ''; };
     const cash = !care(), all = visitsOf(p), day = iso => iso === TODAY ? 'Today' : date(iso);
-    const line1 = ({ v, iso }, pay) => `<li><button class="line" data-visit="${v.id}"><time class="day2">${iso > TODAY ? `${new Date(iso).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short' })} ${date(iso).replace(/ \d{4}$/, '')}` : day(iso)}${v.iso ? '' : `<small>${clock(v.t)}</small>`}</time><span class="what"><strong>${esc(v.service)}</strong><small>${staff(v.who).name}</small></span>${v.status === 'booked' || pay && v.status === 'done' ? '' : `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>`}${pay && cash && v.status === 'done' ? `<span class="amt">${v.pack ? 'Package' : money(v.price)}</span>` : ''}${icon('chevron-right')}</button></li>`;
+    const line1 = ({ v, iso }, pay) => `<li><button class="line" data-visit="${v.id}"><time class="day2">${iso > TODAY ? `${new Date(iso).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short' })} ${date(iso).replace(/ \d{4}$/, '')}` : day(iso)}${v.iso ? '' : `<small>${clock(v.t)}</small>`}</time><span class="what"><strong>${esc(v.service)}</strong><small>${staff(v.who).name}${pay && cash ? gone1(v) : ''}</small></span>${v.status === 'booked' || pay && v.status === 'done' ? '' : `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>`}${pay && cash && v.status === 'done' ? `<span class="amt">${v.pack ? 'Package' : money(v.price)}</span>` : ''}${icon('chevron-right')}</button></li>`;
     const bought = ({ iso, t, name, price, key }) => `<li><button class="line" data-bought1="${key}"><time class="day2">${day(iso)}${t ? `<small>${clock(t)}</small>` : ''}</time><span class="what"><strong>${esc(name)}</strong><small>Bought</small></span><span class="amt">${money(price)}</span>${icon('chevron-right')}</button></li>`;
     const ahead = all.filter(x => !OVER.includes(x.v.status)).map(({ v, i }) => ({ v, iso: dayIso(i) }));
     const gone = [...all.filter(x => OVER.includes(x.v.status)).map(({ v, i }) => ({ v, iso: dayIso(i), t: v.t })), ...p.past.map((x, k) => { const v = pastOf(p, k); return { v, iso: x.date, t: v.t }; }),
-      ...(cash ? [...Object.values(D().bills).filter(b => !b.visit && b.done && b.patient === p.name).map(b => ({ iso: TODAY, t: b.done, name: what(b), price: sums(b).total, key: b.id })), ...p.packs.filter(k => k.price && k.bought < TODAY).map(k => ({ iso: k.bought, name: k.title, price: k.price, key: k.id }))] : [])].sort((a, b) => a.iso === b.iso ? (b.t || 0) - (a.t || 0) : a.iso < b.iso ? 1 : -1), show = state.history ? gone : gone.slice(0, 5);
+      ...(cash ? [...Object.values(D().bills).filter(b => b.done && whoPays(b) === p.name && lines(b).some(l => l.i !== undefined)).map(b => { const l = lines(b).filter(x => x.i !== undefined); return { iso: TODAY, t: b.done, name: l.map(x => x.name).join(', '), price: b.visit ? r2(l.reduce((a, x) => a + x.price, 0)) : sums(b).total, key: b.id }; }), ...p.packs.filter(k => k.price && k.bought < TODAY).map(k => ({ iso: k.bought, name: k.title, price: k.price, key: k.id }))] : [])].sort((a, b) => a.iso === b.iso ? (b.t || 0) - (a.t || 0) : a.iso < b.iso ? 1 : -1), show = state.history ? gone : gone.slice(0, 5);
     return `<section class="card"><h2>Coming up</h2>${ahead.length ? `<ul class="lines">${ahead.map(x => line1(x)).join('')}</ul>` : '<p class="note">Nothing booked.</p>'}</section>
       <section class="card past1"><h2>History</h2>${gone.length ? `<ul class="lines">${show.map(g => g.v ? line1(g, 1) : bought(g)).join('')}</ul>${gone.length > 5 ? `<button class="btn soft wide" id="history" data-do="history">${state.history ? 'Show less' : `Show all ${gone.length}`}</button>` : ''}` : '<p class="note">This will be the first visit.</p>'}</section>`;
   };
@@ -1045,13 +1078,13 @@
     if (state.role !== 'doctor') return `<section class="card locked"><span class="mark">${icon('lock')}</span><div><h2>Medical notes are private</h2><p>Only the doctor and nurse can open them.</p></div></section>`;
     return `<section class="card notes"><h2>Medical notes</h2>${c ? facts([['Allergies', p.alert && c.allergies !== 'None known' ? `<span class="waits">${esc(c.allergies)}</span>` : esc(c.allergies)], ['Conditions', esc(c.conditions)], ['Medicines', esc(c.medicines)], ['Skin', esc(c.skin)]]) : '<p class="note">No assessment yet.</p>'}
       ${c?.notes.length ? `<ul class="signed">${c.notes.map(([d, by, text]) => `<li><p>${esc(text)}</p><small>Signed by ${esc(by)}, ${d === TODAY ? 'today' : date(d, 1)}</small></li>`).join('')}</ul>` : ''}
-      <form id="addnote" class="inset"><label for="cnote">Add a note</label><textarea id="cnote" aria-describedby="cnote-err"></textarea><p class="err" id="cnote-err" role="alert"></p><button class="btn">Sign and save</button></form><p class="note">A signed note stays as it is. Add a new one to correct it.</p></section>`;
+      <form id="addnote" class="inset"><label for="cnote">Add a note</label><textarea id="cnote" aria-describedby="cnote-err">${esc(unsaved[p.id] || '')}</textarea><p class="err" id="cnote-err" role="alert"></p><button class="btn">Sign and save</button></form><p class="note">A signed note stays as it is. Add a new one to correct it.</p></section>`;
   };
   const meta = l => `<ul class="meta">${l.filter(Boolean).map(([ic, t]) => `<li>${icon(ic)}${t}</li>`).join('')}</ul>`;
   const patientPage = p => {
     const age = p.born ? Math.floor((Date.parse(TODAY) - Date.parse(p.born)) / 31557600000) : 0, call = toCall(p), active = p.packs.filter(k => punches(p, k).left), finished = p.packs.filter(k => !punches(p, k).left);
     const all = visitsOf(p), year = p.past.filter(x => x.date.startsWith(TODAY.slice(0, 4))), doneNow = all.filter(x => !x.i && ['done', 'unbilled'].includes(x.v.status)), owes = all.filter(x => x.v.status === 'unbilled'), owed = [...new Set(owes.map(x => bill(x.v.id)))].reduce((a, b) => a + sums(b).due, 0);
-    const spent = year.filter(x => !x.pack).reduce((a, x) => a + service(x.sid).price, 0) + doneNow.filter(x => x.v.status === 'done' && !x.v.pack).reduce((a, x) => a + x.v.price, 0) + p.packs.filter(k => k.bought.startsWith(TODAY.slice(0, 4))).reduce((a, k) => a + k.price, 0);
+    const spent = year.filter(x => !x.pack).reduce((a, x) => a + service(x.sid).price, 0) + p.packs.filter(k => k.bought.startsWith(TODAY.slice(0, 4)) && k.bought !== TODAY).reduce((a, k) => a + k.price, 0) + sum(D().payments.filter(x => bill(x.bill)?.patient === p.name));
     const warn = [p.alert && ['shield-alert', state.role === 'doctor' ? 'Read the medical notes before any treatment.' : 'Ask the nurse or doctor before any treatment.'], !p.signed && ['file-text', 'Privacy notice not signed yet.', '<button class="btn" data-do="sign">Mark as signed</button>'], call && [care() ? 'calendar-days' : 'phone', call + '.'], owed && !care() && ['receipt-text', `${peso(owed)} to pay.`, `<a class="btn" href="#checkout/${owes[0].v.id}">Take payment</a>`, 1]].filter(Boolean);
     return `<div class="crumb"><a class="btn plain" href="#${backTo()}">${icon('arrow-left')}${placeName(backTo())}</a></div>
       <div class="bar who"><span class="face big">${initials(p.name)}</span><div class="head"><h1 tabindex="-1" id="h1">${esc(p.name)}</h1>${meta([!care() && ['phone', p.phone], age && state.role !== 'therapist' && ['cake', `${age} years`], ['calendar-days', `Since ${new Date(p.since + '-01').toLocaleDateString('en-GB', { timeZone: 'UTC', month: 'short', year: 'numeric' })}`]])}</div><div class="does">${care() ? '' : `<button class="btn" id="edit" data-do="edit">${icon('pencil')}Edit</button>${owner() ? `<button class="btn" data-callfor="${p.id}">${icon('phone')}Ask desk to call</button>` : ''}<button class="btn main" data-bookfor="${p.id}">${icon('calendar-plus')}Book appointment</button>`}</div></div>
@@ -1070,13 +1103,13 @@
 
   /* ---------- New patient and editing ---------- */
   let pf = null;
-  const twin = (name, phone, skip) => D().people.find(x => x.id !== skip && (digits(phone).length === 11 && digits(x.phone) === digits(phone) || name.trim() && x.name.toLowerCase() === name.trim().toLowerCase()));
-  const twinBox = () => { const t = pf && twin(pf.name, pf.phone, pf.id); return t ? `<div class="answer no"><p>${icon('triangle-alert')}<span>${esc(t.name)} is already a patient with ${digits(t.phone) === digits(pf.phone) ? 'this number' : 'this name'}.</span></p><a class="btn" href="#patients/${t.id}">Open that record<span>${t.phone}</span></a></div>` : ''; };
+  const twin = (name, phone, skip) => D().people.find(x => x.id !== skip && (mobile(phone) && digits(x.phone) === digits(mobile(phone)) || name.trim() && x.name.toLowerCase() === name.trim().toLowerCase()));
+  const twinBox = () => { const t = pf && twin(pf.name, pf.phone, pf.id); return t ? `<div class="answer no"><p>${icon('triangle-alert')}<span>${esc(t.name)} is already a patient with ${digits(t.phone) === digits(mobile(pf.phone)) ? 'this number' : 'this name'}.</span></p><a class="btn" href="#patients/${t.id}">Open that record<span>${t.phone}</span></a>${!pf.id && digits(t.phone) !== digits(mobile(pf.phone)) ? '<button type="button" class="btn" data-do="namesake">Somebody else with this name</button>' : ''}</div>` : ''; };
   const drawPerson = focusId => {
     const bad = k => pf.err === k ? ' aria-invalid="true" aria-describedby="pf-err"' : '', err = (k, t) => pf.err === k ? `<p class="err" id="pf-err" role="alert">${t}</p>` : '';
     $('panel').innerHTML = `<form class="panel" id="person" novalidate autocomplete="off">${panelHead(pf.id ? 'Edit details' : 'New patient')}<div class="pbody">
       <div class="field"><label for="pf-name">Full name</label><input type="text" id="pf-name" value="${esc(pf.name)}"${bad('name')}>${err('name', 'Enter the patient’s name.')}</div>
-      <div class="field"><label for="pf-phone">Mobile number</label><input type="tel" id="pf-phone" value="${esc(pf.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number with 11 digits.')}</div>
+      <div class="field"><label for="pf-phone">Mobile number</label><input type="tel" id="pf-phone" value="${esc(pf.phone)}" placeholder="0917 000 0000"${bad('phone')}>${err('phone', 'Enter a mobile number, like 0917 123 4567.')}</div>
       ${waTicks('pf', pf)}<div id="twin" class="field" aria-live="polite">${twinBox()}</div>
       <div class="field"><label for="pf-born">Birthday <span>(optional)</span></label><input type="date" id="pf-born" value="${pf.born || ''}" max="${TODAY}"></div>
       <div class="field"><label for="pf-source">How did they hear about the clinic? <span>(optional)</span></label><select id="pf-source"><option value="">Not asked</option>${SOURCES.map(s => `<option${s === pf.source ? ' selected' : ''}>${s}</option>`).join('')}</select></div>
@@ -1090,7 +1123,7 @@
     const fail = k => { pf.err = k; drawPerson('pf-' + k); };
     pf.name = pf.name.trim().replace(/\s+/g, ' ');
     if (!pf.name) return fail('name');
-    if (digits(pf.phone).length !== 11) return fail('phone');
+    if (!mobile(pf.phone)) return fail('phone'); pf.phone = mobile(pf.phone);
     if (twin(pf.name, pf.phone, pf.id)) { pf.err = ''; drawPerson(); return $('twin').querySelector('a').focus(); }
     before = JSON.stringify(state);
     const { err, id, forBill, ...x } = pf;
@@ -1136,6 +1169,7 @@
   };
   document.addEventListener('input', e => {
     const { id, value } = e.target;
+    if (id === 'cnote') unsaved[pid()] = value;
     if (id === 'q') { state.q = value; $('found').innerHTML = patientRows(); }
     if (pf && /^pf-(name|phone|born)$/.test(id)) { pf[id.slice(3)] = value; if (id !== 'pf-born') $('twin').innerHTML = twinBox(); }
   });
@@ -1156,7 +1190,7 @@
   const newPack = (b, v) => v && !v.pack && b.first !== false ? b.items.find(x => x.kind === 'pack' && covers(x.ref, v)) : null; // a package sold now that already pays for this treatment
   const lines = b => {
     const out = [], all = onBill(b);
-    for (const v of all) { const sv = serviceOf(v), k = v.pack && byName(v.patient)?.packs.find(x => x.id === v.pack), first = newPack(b, v); out.push({ v: v.id, name: v.service, sub: k ? `One session of the ${k.title}` : first ? 'First session of the new package' : `${staff(v.who).short}, ${dayOf(v.id) ? `${DATES[dayOf(v.id)].wd} ${DATES[dayOf(v.id)].n}, ` : ''}${clock(v.t)}`, price: v.pack || first ? 0 : v.full || v.price, icon: k || first ? 'package' : 'sparkles', free: !!(k || first), ...(sv?.per ? { count: v.n || 1, qty: v.n || 1, per: sv } : {}) }); }
+    for (const v of all) { if (v.status === 'noshow') continue; const sv = serviceOf(v), k = v.pack && byName(v.patient)?.packs.find(x => x.id === v.pack), first = newPack(b, v); out.push({ v: v.id, name: v.service, sub: k ? `One session of the ${k.title}` : first ? 'First session of the new package' : `${staff(v.who).short}, ${dayOf(v.id) ? `${DATES[dayOf(v.id)].wd} ${DATES[dayOf(v.id)].n}, ` : ''}${clock(v.t)}`, price: v.pack || first ? 0 : v.full || v.price, icon: k || first ? 'package' : 'sparkles', free: !!(k || first), ...(sv?.per ? { count: v.n || 1, qty: v.n || 1, per: sv } : {}) }); }
     b.items.forEach((x, i) => { const d = x.kind === 'pack' ? plan(x.ref) : x.kind === 'product' ? product(x.ref) : x; out.push({ i, kind: x.kind, qty: x.qty || 1, name: d.name, sub: x.kind === 'pack' ? `${plural(d.total, 'session')}, ${d.months} months${d.gift ? `, ${d.gift.total} free LED sessions` : ''}` : x.kind === 'product' ? `${peso(d.price)} each` : 'Package', price: d.price * (x.qty || 1), deal: isDeal(x), icon: x.kind === 'product' ? 'shopping-bag' : 'package' }); });
     return out;
   };
@@ -1171,18 +1205,22 @@
   // While the owner thinks about a discount, the desk can already take the lower price. The rest waits.
   const want = b => { const { due, may } = sums(b), ask = asked(b); return ask ? Math.max(0, r2(due - cutOn(ask, may))) : due; };
   const held = b => !!b && !b.done && !!asked(b) && sums(b).due > 0 && !want(b);
+  const loose = b => !b.done && sums(b).over > 0 && !asked(b) && (!b.visit || onBill(b).every(v => ['done', 'noshow'].includes(v.status)));
+  const keepMoney = v => { const b = bill(v.id); if (!sums(b).pays.length && !b.items.length) return; b.was = `Cancelled: ${onBill(b).map(x => x.service).join(', ')}`; b.visit = ''; b.off = null; };
+  const reopen = b => { if (b?.done) { b.done = 0; if (sums(b).over > 0) b.just = false; else b.done = NOW; } return b && sums(b).over; }; // paid before, but the treatment does not happen: the money waits in Checkout
+  const comesNext = b => { const p = byName(b.patient); return p && visitsOf(p).map(x => x.v).find(v => v.status !== 'noshow' && !OVER.includes(v.status) && bill(v.id) !== b && !bill(v.id).done && want(bill(v.id)) > 0); };
   const drafts = () => Object.values(D().bills).filter(b => !b.visit && !b.done && (b.items.length || sums(b).paid));
   const toPay = () => [...new Set(D().visits.filter(v => v.status === 'unbilled' && !waits(v)).sort((a, b) => a.t - b.t).map(v => bill(v.id))), ...drafts()];
-  const what = b => lines(b).map(l => l.name).join(', ') || 'New sale';
+  const what = b => lines(b).map(l => l.name).join(', ') || b.was || (b.visit ? onBill(b).map(v => v.service).join(', ') : 'New sale');
   const whoPays = b => b.patient || 'No name';
   const face = (n, big) => `<span class="face ${big || ''}">${n ? initials(n) : icon('shopping-bag')}</span>`;
 
   /* ---------- Checkout: who is paying ---------- */
-  const billRow = (b, tag) => { const s = sums(b), v = ['now', 'here'].map(k => onBill(b).find(x => x.status === k)).find(Boolean) || ofVisit(b), ask = asked(b), nudge = !owner() && D().tasks.some(t => t.asked && t.visit === b.id); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${nudge ? '<span class="tag warn">The owner is asking</span>' : held(b) ? '<span class="tag warn">Owner to decide</span>' : ask ? `<span class="tag warn">${owner() ? `Approve ${offAmt(ask)} off?` : `Asked for ${offAmt(ask)} off`}</span>` : s.paid && s.due ? '<span class="tag warn">Part paid</span>' : tag && v ? `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>` : ''}<span class="amt">${s.due ? money(s.due) : s.paid ? 'Paid ahead' : lines(b).some(l => l.free) ? 'Package' : money(0)}</span>${tag ? icon('chevron-right') : `<span class="btn go1">${s.due ? 'Take payment' : 'Finish'}</span>`}</a></li>`; };
+  const billRow = (b, tag) => { const s = sums(b), v = ['now', 'here'].map(k => onBill(b).find(x => x.status === k)).find(Boolean) || ofVisit(b), ask = asked(b), nudge = !owner() && D().tasks.some(t => t.asked && t.visit === b.id); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${nudge ? '<span class="tag warn">The owner is asking</span>' : held(b) ? '<span class="tag warn">Owner to decide</span>' : ask ? `<span class="tag warn">${owner() ? `Approve ${offAmt(ask)} off?` : `Asked for ${offAmt(ask)} off`}</span>` : s.paid && s.due ? '<span class="tag warn">Part paid</span>' : tag && v ? `<span class="tag ${look(v)[1]}">${look(v)[0]}</span>` : ''}<span class="amt">${s.due ? money(want(b)) : s.paid ? 'Paid ahead' : lines(b).some(l => l.free) ? 'Package' : money(0)}</span>${tag ? icon('chevron-right') : `<span class="btn go1">${s.due ? 'Take payment' : 'Finish'}</span>`}</a></li>`; };
   const checkout = () => {
-    const now = toPay().filter(want), fix = Object.values(D().bills).filter(b => held(b) || sums(b).pays.some(lost)), soon = [...new Set(D().visits.filter(v => (['now', 'here'].includes(v.status) || waits(v)) && !bill(v.id).done && !held(bill(v.id))).sort((a, b) => a.t - b.t).map(v => bill(v.id)))], paidList = Object.values(D().bills).filter(b => b.done && !fix.includes(b)).sort((a, b) => b.done - a.done);
+    const now = toPay().filter(want), fix = Object.values(D().bills).filter(b => (!b.visit || visit(b.visit)) && (held(b) || loose(b) || sums(b).pays.some(lost))), soon = [...new Set(D().visits.filter(v => (['now', 'here'].includes(v.status) || waits(v)) && !bill(v.id).done && !held(bill(v.id)) && !loose(bill(v.id))).sort((a, b) => a.t - b.t).map(v => bill(v.id)))], paidList = Object.values(D().bills).filter(b => b.done && (!b.visit || visit(b.visit)) && !fix.includes(b)).sort((a, b) => b.done - a.done);
     return `<div class="bar"><div class="head"><h1 tabindex="-1" id="h1">Checkout</h1></div><div class="does"><button class="btn main" id="sale" data-do="sale">${icon('plus')}New sale</button></div></div>
-      <div class="stack payrows">${fix.length ? `<section class="card"><h2>To sort out</h2><ul class="lines">${fix.map(b => `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${held(b) ? `${sums(b).paid ? `Paid ${peso(sums(b).paid)}. ` : ''}The ${offAmt(asked(b))} discount needs the owner’s OK` : `${sums(b).pays.find(lost).how} payment never arrived`}</small></span>${held(b) ? '<span class="tag warn">Owner to decide</span>' : '<span class="tag bad">Not found</span>'}<span class="amt">${money(held(b) ? sums(b).due : sums(b).pays.find(lost).amount)}</span>${icon('chevron-right')}</a></li>`).join('')}</ul></section>` : ''}<section class="card"><h2>Ready to pay ${count(now.length)}</h2>${now.length ? `<ul class="lines">${now.map(b => billRow(b)).join('')}</ul>` : `<div class="clear"><span class="mark">${icon('check')}</span><div><h3>Everyone has paid</h3><p>Patients appear here when their treatment is finished.</p></div></div>`}</section>
+      <div class="stack payrows">${fix.length ? `<section class="card"><h2>To sort out</h2><ul class="lines">${fix.map(b => `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${loose(b) ? esc(what(b)) : held(b) ? `${sums(b).paid ? `Paid ${peso(sums(b).paid)}. ` : ''}The ${offAmt(asked(b))} discount needs the owner’s OK` : `${sums(b).pays.find(lost).how} payment never arrived`}</small></span>${loose(b) ? `<span class="tag warn">${refunding(b) ? 'Owner to decide' : 'To give back'}</span>` : held(b) ? '<span class="tag warn">Owner to decide</span>' : '<span class="tag bad">Not found</span>'}<span class="amt">${money(loose(b) ? sums(b).over : held(b) ? sums(b).due : sums(b).pays.find(lost).amount)}</span>${icon('chevron-right')}</a></li>`).join('')}</ul></section>` : ''}<section class="card"><h2>Ready to pay ${count(now.length)}</h2>${now.length ? `<ul class="lines">${now.map(b => billRow(b)).join('')}</ul>` : `<div class="clear"><span class="mark">${icon('check')}</span><div><h3>Everyone has paid</h3><p>Patients appear here when their treatment is finished.</p></div></div>`}</section>
       <div class="grid ${soon.length ? 'even' : ''}">${soon.length ? `<section class="card"><h2>Still in the clinic</h2><ul class="lines">${soon.map(b => billRow(b, 1)).join('')}</ul></section>` : ''}
       <section class="card"><h2>Paid today ${paidList.length ? `<span class="num">${paidList.length}</span>` : ''}</h2>${paidList.length ? `<ul class="lines">${paidList.map(b => { const s = sums(b), back = s.pays.some(p => p.amount < 0); return `<li><a class="line person" href="#checkout/${b.id}">${face(b.patient)}<span class="what"><strong>${esc(whoPays(b))}</strong><small>${esc(what(b))}</small></span>${s.pays.some(p => p.unchecked) ? '<span class="tag warn">Not checked</span>' : back ? '<span class="tag">Refunded</span>' : !b.invoice && s.total ? '<span class="tag warn">No invoice</span>' : ''}<span class="ways-used">${[...new Set(s.pays.map(p => p.how))].map(h => `<span title="${h}">${icon(HOW[h])}<span class="sr">${h}</span></span>`).join('')}</span><span class="amt">${s.pays.length ? money(s.paid) : 'Package'}</span></a></li>`; }).join('')}</ul>` : '<p class="note">No payments yet today.</p>'}</section></div></div>${practice()}`;
   };
@@ -1213,7 +1251,7 @@
 
   /* ---------- Checkout: one bill ---------- */
   let pay = { how: 'Cash', got: null, ref: '', seen: false, err: '' };
-  const amount = s => { const n = parseFloat(String(s).replace(/[^\d.]/g, '')); return isNaN(n) ? 0 : r2(n); };
+  const amount = s => { const x = String(s).replace(/₱|php|%|\s/gi, ''); return /^\d{1,3}(,\d{3})+(\.\d*)?$|^\d*\.?\d*$/.test(x) ? r2(parseFloat(x.replace(/,/g, '')) || 0) : 0; };
   const plain = n => n.toLocaleString('en-PH', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
   const proof = h => h === 'GCash' || h === 'Bank transfer';
   // Notes a patient is likely to hand over
@@ -1234,22 +1272,27 @@
   const splitBar = s => `<div class="split" aria-hidden="true">${s.pays.filter(p => p.amount > 0).map(p => `<span class="m${Object.keys(HOW).indexOf(p.how) + 1}" style="flex:${p.amount}"></span>`).join('')}${s.due ? `<span class="rest" style="flex:${s.due}"></span>` : ''}</div>`;
   const payRows = (s, b) => s.pays.map(p => `<li>${icon(p.amount < 0 ? 'undo-2' : HOW[p.how])}<span>${p.amount < 0 ? `Refund, ${p.how === 'Cash' ? 'cash' : p.how}` : p.how}<small>${clock(p.t || b.done || NOW)}, ${esc(p.by || 'Front desk')}${p.ref ? `<br>Ending in ${esc(p.ref)}` : ''}</small></span>${PHOTOS.has(p.photo) ? photoPic(p.id, p.photo) : p.how !== 'Cash' && p.amount > 0 && !shutDay() ? `<button type="button" class="icon" data-shot="${p.id}" aria-label="Add a photo of the ${photoWord(p.how)}" title="Add a photo">${icon('image-plus')}</button>` : ''}${lost(p) ? '<span class="tag bad">Not found</span>' : p.unchecked ? owner() && !shutDay() && D().tasks.some(t => t.payment === p.id) ? `<button type="button" class="btn small" data-task="${D().tasks.find(t => t.payment === p.id).id}">Check it</button>` : '<span class="tag warn">Not checked</span>' : ''}<b>${money(p.amount)}</b></li>`).join('');
   const nr = n => `<span class="nr" aria-hidden="true">${n === 'ok' ? icon('check') : n}</span>`; // the steps of a payment
+  const giveBack = b => {
+    if (shutDay()) return ''; const r = refunding(b), v = comesNext(b);
+    return `${r ? owner() ? `<button type="button" class="btn main big" data-task="${r.id}">Answer the refund request</button>` : '' : `<button type="button" class="btn main big" id="refund" data-do="refund">${owner() ? 'Give a refund' : 'Ask for a refund'}</button>`}${!r && v && loose(b) ? `<button type="button" class="btn big" id="use-next" data-usenext="${v.id}">Use it for ${dayOf(v.id) ? `${DATES[dayOf(v.id)].wd} ${DATES[dayOf(v.id)].n}` : 'today'}, ${clock(v.t)}</button>` : ''}${lines(b).length || r || v ? '' : '<p class="note">Or keep it for the next visit: book it, then come back here.</p>'}`;
+  };
+  document.addEventListener('click', e => { const x = e.target.closest?.('[data-usenext]'); if (!x) return; const b = cur(), to = bill(x.dataset.usenext); before = JSON.stringify(state); const was = before, n = sums(b).over; D().payments.forEach(p => { if (p.bill === b.id) p.bill = to.id; }); D().tasks.forEach(t => { if (t.bill === b.id) t.bill = to.id; }); if (!b.visit) delete D().bills[b.id]; goTo(`checkout/${to.id}`, () => { toast(`${peso(n)} now counts for this visit.`); before = was; }); });
   const tillCard = b => {
     const s = sums(b), ask = asked(b), some = lines(b).length;
     if (b.done) {
-      const back = refunding(b), gave = s.pays.find(p => p.t === b.done && p.got > p.amount), left = s.paid;
-      return `<section class="card till done"><span class="big-check">${icon('check')}</span><p class="lab">${s.pays.length ? 'Paid' : 'Nothing to pay'}</p>${s.pays.length ? `<p class="due">${money(s.total)}</p>` : ''}
+      const back = refunding(b), last1 = s.pays.filter(p => p.amount > 0).at(-1), gave = last1?.got > last1?.amount ? last1 : null, left = s.paid;
+      return `<section class="card till done"><span class="big-check">${icon('check')}</span><p class="lab">${!s.pays.length ? 'Nothing to pay' : left > 0 ? 'Paid' : 'Refunded'}</p>${s.pays.length ? `<p class="due">${money(left > 0 ? left : sum(s.pays.filter(p => p.amount > 0)))}</p>` : ''}
         ${gave && b.just ? `<div class="change"><span>Give change</span><b>${money(gave.got - gave.amount)}</b></div>` : ''}${s.pays.length ? `<ul class="got">${payRows(s, b)}</ul>` : ''}${s.pays.filter(lost).map(p => lostBox(p)).join('')}
-        ${s.total ? `<form id="invoice" novalidate autocomplete="off"><label for="inv">${b.invoice ? '' : nr(3)}Official invoice number</label><div class="join"><input type="text" id="inv" value="${esc(b.invoice || '')}" placeholder="From the invoice booklet" aria-describedby="inv-err"><button class="btn">Save</button></div><p class="err" id="inv-err" role="alert"></p></form>` : ''}
+        ${shutDay() && b.invoice ? facts([['Invoice', esc(b.invoice)]]) : s.total ? `<form id="invoice" novalidate autocomplete="off"><label for="inv">${b.invoice ? '' : nr(3)}Official invoice number</label><div class="join"><input type="text" id="inv" value="${esc(b.invoice || '')}" placeholder="From the invoice booklet" aria-describedby="inv-err"><button class="btn">Save</button></div><p class="err" id="inv-err" role="alert"></p></form>` : ''}
         ${b.just ? `<a class="btn main big" href="#${backTo()}">Back to ${placeName(backTo())}</a>` : ''}${b.patient && byName(b.patient) ? `<button class="btn big" data-bookfor="${byName(b.patient).id}">${icon('calendar-plus')}Book next appointment</button>` : ''}
         ${back ? owner() ? `<button class="btn big" data-task="${back.id}">Answer the refund request, ${peso(back.amount)}</button>` : `<p class="wait">${icon('clock')}Asked the owner for a refund of ${peso(back.amount)}</p>` : left > 0 && !shutDay() ? '<button class="btn plain big" id="refund" data-do="refund">Refund</button>' : ''}</section>`;
     }
     const extras = s.cutBy || s.paid, less = ask ? cutOn(ask, s.may) : 0, back1 = `<a class="btn main big" href="#${backTo()}">Back to ${placeName(backTo())}</a>`;
-    const askBox = !ask || shutDay() ? '' : owner() ? `<div class="answer ask"><p>${icon('tag')}<span>${esc(ask.by)} asks for ${offAmt(ask)} off. “${esc(ask.why)}”</span></p><div class="ifyes"><span>${peso(s.sub)} becomes</span><b>${money(s.sub - less)}</b></div><div class="mini"><button type="button" class="btn" data-okoff="${ask.id}">Approve</button><button type="button" class="btn" data-task="${ask.id}">Decline</button></div></div>`
+    const askBox = !ask || !less || shutDay() ? '' : owner() ? `<div class="answer ask"><p>${icon('tag')}<span>${esc(ask.by)} asks for ${offAmt(ask)} off. “${esc(ask.why)}”</span></p><div class="ifyes"><span>${peso(s.sub)} becomes</span><b>${money(s.sub - less)}</b></div><div class="mini"><button type="button" class="btn" data-okoff="${ask.id}">Approve</button><button type="button" class="btn" data-task="${ask.id}">Decline</button></div></div>`
       : `<div class="answer ask"><p>${icon('tag')}<span>${held(b) ? `The patient can go. ${peso(less)} waits for the owner’s answer, and this bill finishes by itself when they say yes.` : `Asked the owner for ${offAmt(ask)} off. No need to wait: take ${peso(want(b))} now. If they say no, ${peso(less)} is left to pay.`}</span></p><button type="button" class="btn" data-do="fullprice">Take the full price instead</button></div>`;
-    return `<section class="card till"><h2>${nr(2)}Take the payment</h2><p class="lab">${!some ? 'Nothing on the bill yet' : held(b) ? s.paid ? 'Paid' : 'To pay now' : s.paid && !s.due ? 'Paid ahead' : s.paid ? 'Left to pay' : 'To pay'}</p>${some ? `<p class="due" id="due">${money(held(b) || s.paid && !s.due ? s.paid : want(b))}</p>` : ''}
-      ${s.paid ? splitBar(s) : ''}${extras ? `<ul class="got">${s.cutBy ? `<li>${icon('tag')}<span>${b.off.pesos ? 'Discount' : `${offAmt(b.off)} discount`}</span><b>${money(-s.cutBy)}</b></li>` : ''}${payRows(s, b)}</ul>` : ''}${s.pays.filter(lost).map(p => lostBox(p)).join('')}${s.over ? `<p class="wait">${icon('undo-2')}${peso(s.over)} was paid too much. Ask for a refund after finishing.</p>` : ''}
-      ${!some ? `<p class="hintline">${icon('plus')}Add a product or package first.</p>` : shutDay() ? `<p class="wait">${icon('lock')}Today is closed, so no more payments can be added to it.</p>` : held(b) ? askBox + back1 : s.due ? askBox + payForm(b) : `<button class="btn main big" data-do="settle">Finish</button>`}${s.sub || !some ? `<p class="next3">${nr(3)}Write the invoice number</p>` : ''}</section>`;
+    return `<section class="card till"><h2>${loose(b) ? 'Money paid before' : `${nr(2)}Take the payment`}</h2><p class="lab">${s.over ? 'To give back' : !some ? 'Nothing on the bill yet' : held(b) ? s.paid ? 'Paid' : 'To pay now' : s.paid && !s.due ? 'Paid ahead' : s.paid ? 'Left to pay' : 'To pay'}</p>${some || s.over ? `<p class="due" id="due">${money(s.over ? s.over : held(b) || s.paid && !s.due ? s.paid : want(b))}</p>` : ''}
+      ${pay.change ? `<div class="change"><span>Give change</span><b>${money(pay.change)}</b></div>` : ''}${s.paid ? splitBar(s) : ''}${extras ? `<ul class="got">${s.cutBy ? `<li>${icon('tag')}<span>${b.off.pesos ? 'Discount' : `${offAmt(b.off)} discount`}</span><b>${money(-s.cutBy)}</b></li>` : ''}${payRows(s, b)}</ul>` : ''}${s.pays.filter(lost).map(p => lostBox(p)).join('')}${s.over ? `<p class="wait">${icon('undo-2')}${b.was || (b.visit && onBill(b).every(v => v.status === 'noshow')) ? `${peso(s.over)} was paid ahead.` : `${peso(s.over)} was paid too much.`}${refunding(b) ? ` ${owner() ? 'A refund is waiting for your answer.' : 'Asked the owner for a refund.'}` : ''}</p>${giveBack(b)}` : ''}
+      ${s.over ? '' : !some ? `<p class="hintline">${icon('plus')}Add a product or package first.</p>` : shutDay() ? `<p class="wait">${icon('lock')}Today is closed, so no more payments can be added to it.</p>` : held(b) ? askBox + back1 : s.due ? askBox + payForm(b) : `<button class="btn main big" data-do="settle">Finish</button>`}${s.over ? '' : s.sub || !some ? `<p class="next3">${nr(3)}Write the invoice number</p>` : ''}</section>`;
   };
   const billPage = b => {
     const v = ofVisit(b), p = byName(b.patient), ls = lines(b), s = sums(b), ask = asked(b), o = ask ? { ...ask, state: 'asked' } : b.off, vs = onBill(b), open = b.done ? [] : vs, ks = open.filter(v => !v.pack && !newPack(b, v)).map(v => [v, packFor(v.patient, sidOf(v), 0)]).filter(x => x[1]), mayFirst = open.filter(v => !v.pack && b.items.some(x => x.kind === 'pack' && covers(x.ref, v)));
@@ -1258,12 +1301,12 @@
     return `<div class="crumb"><a class="btn plain" href="#${backTo()}">${icon('arrow-left')}${placeName(backTo())}</a>${!b.visit && !b.done && !s.paid && ls.length ? `<button class="btn plain" data-do="discard">${icon('trash-2')}Discard sale</button>` : ''}</div>
       ${b.patient ? `<div class="bar who">${face(b.patient, 'big')}<div class="head"><h1 tabindex="-1" id="h1">${esc(b.patient)}</h1>${meta([p && ['phone', p.phone], v && !b.done && ['calendar-days', `${dayOf(v.id) ? DATES[dayOf(v.id)].full : 'Today'}, ${clock(v.t)}`], b.done && ['clock', `Paid ${clock(b.done)}`], b.invoice && ['receipt-text', `Invoice ${esc(b.invoice)}`]])}</div><div class="does">${v ? `<button class="btn" id="appt" data-visit="${v.id}">Appointment</button>` : ''}${p ? `<a class="btn" href="#patients/${p.id}">Patient page</a>` : ''}</div></div>`
       : `<div class="bar"><div class="head"><h1 tabindex="-1" id="h1">${b.done ? 'Sale' : 'New sale'}</h1></div></div>${b.done ? '' : `<div class="payer"><label for="payer">Patient <span>(needed for packages)</span></label>${nameField('payer', b.find)}</div>`}`}
-      <div class="grid duo"><section class="card bill"><h2>${b.done ? 'Bill' : `${nr(1)}Check the bill`}</h2><ul class="items">${ls.map(item).join('') || '<li class="none">Nothing on the bill yet.</li>'}
-      ${o ? `<li class="off ${o.state}"><span class="mark">${icon('tag')}</span><span class="what"><strong>${offAmt(o, s.may)} discount</strong><small>${esc(o.why)}</small></span>${o.state === 'asked' ? `<span class="tag warn">${owner() ? 'Needs your OK' : 'Asked the owner'}</span>` : o.state === 'no' ? '<span class="tag bad">Declined</span>' : ''}${o.state === 'asked' || b.done || s.paid ? '' : `<button class="icon" data-do="nodiscount" aria-label="Remove discount">${icon('x')}</button>`}<span class="amt">${o.state === 'ok' ? money(-s.cutBy) : ''}</span></li>` : ''}</ul>
+      <div class="grid duo"><section class="card bill"><h2>${b.done || loose(b) ? 'Bill' : `${nr(1)}Check the bill`}</h2><ul class="items">${ls.map(item).join('') || `<li class="none">${esc(b.was || (b.visit && loose(b) ? `Did not come: ${what(b)}` : 'Nothing on the bill yet'))}.</li>`}
+      ${o && !(ask && !cutOn(ask, s.may)) ? `<li class="off ${o.state}"><span class="mark">${icon('tag')}</span><span class="what"><strong>${offAmt(o, s.may)} discount${o.state === 'ok' && !o.pesos && o.base < s.may ? ` on ₱${plain(o.base)}` : ''}</strong><small>${esc(o.why)}${o.said ? `<br>Owner: “${esc(o.said)}”` : ''}</small></span>${o.state === 'asked' ? `<span class="tag warn">${owner() ? 'Needs your OK' : 'Asked the owner'}</span>` : o.state === 'no' ? '<span class="tag bad">Declined</span>' : ''}${o.state === 'asked' || b.done || s.paid ? '' : `<button class="icon" data-do="nodiscount" aria-label="Remove discount">${icon('x')}</button>`}<span class="amt">${o.state === 'ok' ? money(-s.cutBy) : ''}</span></li>` : ''}</ul>
       ${sized.map(v => { const x = v === sized[0] ? '' : '-' + v.id; return `<form class="sized" id="sized${x}" data-sized="${v.id}" novalidate><label for="size-n${x}">Price for this size${few ? `, ${esc(v.service)}` : ''}</label><span class="pesos"><span aria-hidden="true">₱</span><input type="text" inputmode="decimal" id="size-n${x}" value="${plain(v.price)}" aria-describedby="size-err${x}"></span><button class="btn">Save</button><p class="err" id="size-err${x}" role="alert"></p></form>`; }).join('')}
       ${ks.map(([v, k]) => `<div class="offer">${dots(punches(p, k).used.length, k.total)}<span><b>${esc(k.title)}</b><small>${punches(p, k).open} left</small></span><button class="btn" data-usepack="${v.id} ${k.id}">Use one session</button></div>`).join('')}${open.filter(v => v.pack).map(v => `<button class="btn plain" data-usepack="${v.id} ">${few ? `Pay for the ${esc(v.service)} instead` : 'Pay for this visit instead'}</button>`).join('')}
       ${mayFirst.length ? `<label class="tick inset"><input type="checkbox" id="first"${b.first === false ? '' : ' checked'}><span>Use the first session for today’s ${mayFirst.map(v => esc(kind(v))).join(' and ')}</span></label>` : ''}
-      ${b.done ? '' : `<div class="adders"><button class="btn" id="add-product" data-add="product">${icon('shopping-bag')}Add product</button><button class="btn" id="add-pack" data-add="pack">${icon('package')}Add package or offer</button>${ls.length && !o && s.may && !s.paid ? `<button class="btn" id="add-off" data-do="discount">${icon('tag')}Discount</button>` : ''}</div>`}${ls.length ? `<dl class="billsum"><div><dt>Total</dt><dd id="total">${money(s.total)}</dd></div>${ask && !b.done ? `<div class="maybe"><dt>If the owner agrees</dt><dd>${money(s.total - cutOn(ask, s.may))}</dd></div>` : ''}</dl>` : ''}</section>${tillCard(b)}</div>${practice()}`;
+      ${b.done || shutDay() || loose(b) ? '' : `<div class="adders"><button class="btn" id="add-product" data-add="product">${icon('shopping-bag')}Add product</button><button class="btn" id="add-pack" data-add="pack">${icon('package')}Add package or offer</button>${ls.length && !o && s.may && !s.paid ? `<button class="btn" id="add-off" data-do="discount">${icon('tag')}Discount</button>` : ''}</div>`}${ls.length ? `<dl class="billsum"><div><dt>Total</dt><dd id="total">${money(s.total)}</dd></div>${ask && !b.done ? `<div class="maybe"><dt>If the owner agrees</dt><dd>${money(s.total - cutOn(ask, s.may))}</dd></div>` : ''}</dl>` : ''}</section>${tillCard(b)}</div>${practice()}`;
   };
   const placeName = h => { const [a, id] = h.split('/'); return a === 'patients' && person(id) ? esc(person(id).name) : a === 'checkout' && id ? 'Bill' : h === 'patients' ? 'All patients' : (PAGES.find(p => p[0] === a) || PAGES[4])[1]; };
   const cur = () => page()[0] === 'checkout' ? bill(pid()) : null;
@@ -1315,7 +1358,7 @@
   };
   document.addEventListener('input', e => {
     if (e.target.id !== 'off-n') return; const s = e.target.value, to = s.includes('%') ? 'pct' : /₱|php/i.test(s) ? 'pesos' : off.way; // "15%" or "₱200" typed in full also works
-    off.n = amount(s); if (to !== off.way) { off.way = to; e.target.value = s.replace(/[^\d.,]/g, ''); offWay(); } else offView();
+    off.n = amount(s); if (to !== off.way) { off.way = to; e.target.value = s.replace(/[^\d.,-]/g, ''); offWay(); } else offView();
   });
   document.addEventListener('click', e => {
     const q = e.target.closest?.('[data-off]'), w = e.target.closest?.('[data-offin]');
@@ -1346,29 +1389,33 @@
     });
     b.given = true;
     for (const v of vs) {
+      if (v.status === 'noshow') continue;
       if (b.off?.state === 'ok' && !v.pack) { v.full = v.full || v.price; v.price = r2(v.full - v.full * b.off.pct / 100); }
       if (v.status === 'unbilled') v.status = 'done';
       v.pay = v.pack ? 'Used one package session' : s.pays.length ? `Paid ${byWay(s)}` : 'No charge';
     }
-    if (vs.length) D().tasks = D().tasks.filter(t => !(t.kind === 'unbilled' && t.visit === b.visit));
+    D().tasks = D().tasks.filter(t => !(t.kind === 'unbilled' && b.visit && t.visit === b.visit) && !(t.kind === 'discount' && (t.bill || t.visit) === b.id));
     Object.values(D().bills).forEach(x => { x.just = false; });
     b.done = NOW; b.just = true;
   };
+  let tookAt = -1e4;
   const takePay = () => {
+    if (performance.now() - tookAt < 900) return; // a second tap on the same button never takes the rest
     const b = cur(), due = want(b), got = payView(b).got, fail = (k, text) => { pay.err = [k, text]; draw(k === 'who' ? 'payer' : 'pay-' + k); };
     const size = [...document.querySelectorAll('[data-sized]')].find(x => r2(+x.querySelector('input').value.replace(/[₱,\s]/g, '')) !== visit(x.dataset.sized).price); if (size) return size.requestSubmit(); // a price was typed but not saved yet
     if (needsName(b)) return fail('who', 'Choose the patient first, so the package goes on their card.');
-    if (!got) return fail('got', 'Enter the amount.');
+    if (!got) return fail('got', 'Type the amount in numbers, like 1,200.50.');
     if (pay.how !== 'Cash' && got > due) return fail('got', `Only ${peso(due)} is left to pay.`);
     if (proof(pay.how) && !/^\d{4}$/.test(pay.ref) && (pay.ref || !pay.photo)) return fail('ref', pay.photo ? 'Enter all 4 digits, or leave it empty.' : 'Enter the last 4 digits, or add a photo, so the payment can be found later.');
+    const same4 = proof(pay.how) && pay.ref && !pay.photo && D().payments.find(x => x.how === pay.how && x.ref === pay.ref); if (same4) return fail('ref', `These 4 digits are already on ${esc(whoPays(bill(same4.bill)))}’s payment. Check them, or add a photo.`);
     before = JSON.stringify(state);
     const p = { id: 'q' + (state.n = (state.n || 0) + 1), bill: b.id, how: pay.how, amount: Math.min(got, due), t: NOW, by: by() };
     if (pay.how === 'Cash') D().close.counted = null; unsend();
     if (pay.how === 'Cash' && got > due) p.got = got;
     if (pay.photo && pay.how !== 'Cash') p.photo = pay.photo;
     if (proof(pay.how)) { p.ref = pay.ref; if (!pay.seen) { p.unchecked = true; D().tasks.push({ id: 'x' + p.id, kind: 'gcash', how: pay.how, patient: whoPays(b), payment: p.id, what: what(b), amount: p.amount, ref: pay.ref ? `ending in ${pay.ref}` : '', t: NOW }); } }
-    D().payments.push(p);
-    pay = { how: 'Cash', got: null, ref: '', seen: false, err: '' };
+    D().payments.push(p); D().close.ok[p.how] = false; tookAt = performance.now();
+    pay = { how: 'Cash', got: null, ref: '', seen: false, err: '', change: p.got ? r2(p.got - p.amount) : 0 };
     const s = sums(b); if (!s.due) finishBill(b);
     after1(held(b) ? `Took ${peso(p.amount)}. The owner decides about the last ${peso(s.due)}.` : s.due ? `Took ${peso(p.amount)}. ${peso(want(b))} left to pay.` : `${b.patient || 'Sale'}: paid.`);
   };
@@ -1391,28 +1438,30 @@
   });
   const usePack = (at, id) => { const v = visit(at); before = JSON.stringify(state); pay.got = null; if (id) { v.full = v.full || v.price; v.pack = id; v.price = 0; } else { v.pack = ''; v.full = 0; v.price = service(sidOf(v)).price * (v.n || 1); } draw('h1'); toast(id ? 'Using one package session.' : 'Back to the normal price.'); };
   const saveInvoice = (b = cur(), at = 'inv') => {
-    const n = $(at).value.trim(), twice = n && Object.values(D().bills).find(x => x !== b && x.invoice === n);
-    if (!n || twice) { $(at + '-err').textContent = n ? `Invoice ${n} is already used for ${whoPays(twice)}.` : 'Enter the number first.'; $(at).setAttribute('aria-invalid', 'true'); return $(at).focus(); }
+    const n = $(at).value.trim().replace(/^(no\.?|#)\s*/i, '').toUpperCase(), bare1 = x => String(x).toUpperCase().replace(/^0+/, ''), ok = /^(?=.*[1-9])[A-Z0-9][A-Z0-9 /-]{0,19}$/.test(n), twice = ok && Object.values(D().bills).find(x => x !== b && x.invoice && bare1(x.invoice) === bare1(n));
+    if (!ok || twice) { $(at + '-err').textContent = n && !ok ? 'Type the number as it is in the booklet.' : n ? `Invoice ${n} is already used for ${whoPays(twice)}.` : 'Enter the number first.'; $(at).setAttribute('aria-invalid', 'true'); return $(at).focus(); }
     before = JSON.stringify(state); b.invoice = n; after1(`Saved invoice ${n}.`);
   };
+  const paidBy = (s, h) => r2(sum(s.pays.filter(p => p.how === h)));
   const openRefund = () => {
-    const b = cur(), s = sums(b), ways = [...new Set(s.pays.map(p => p.how))];
-    $('panel').innerHTML = `<form class="panel" id="back" novalidate autocomplete="off">${panelHead(owner() ? 'Give a refund' : 'Ask for a refund')}<div class="pbody"><div class="field"><label for="back-amt">Amount to give back</label><div class="pesos"><span aria-hidden="true">₱</span><input type="text" inputmode="decimal" id="back-amt" value="${plain(s.paid)}" aria-describedby="back-amt-err"></div><p class="err" id="back-amt-err" role="alert"></p></div>
+    const b = cur(), s = sums(b), ways = [...new Set(s.pays.map(p => p.how))].filter(h => paidBy(s, h) > 0);
+    $('panel').innerHTML = `<form class="panel" id="back" novalidate autocomplete="off">${panelHead(owner() ? 'Give a refund' : 'Ask for a refund')}<div class="pbody"><div class="field"><label for="back-amt">Amount to give back</label><div class="pesos"><span aria-hidden="true">₱</span><input type="text" inputmode="decimal" id="back-amt" value="${plain(s.over || s.paid)}" aria-describedby="back-amt-err"></div><p class="err" id="back-amt-err" role="alert"></p></div>
       <fieldset class="field"><legend>Give it back by</legend><div class="picks">${ways.map((h, i) => `<label><input type="radio" name="back" value="${h}"${i ? '' : ' checked'}><span>${h}</span></label>`).join('')}</div></fieldset>
       <label for="back-why">Reason</label><textarea id="back-why" aria-describedby="back-err"></textarea><p class="err" id="back-err" role="alert"></p>${b.items.some(x => x.kind === 'pack') ? `<p class="hintline">${icon('package')}Unused package sessions stay on the patient’s card for now.</p>` : ''}</div><div class="pfoot"><button class="btn main big">${owner() ? 'Give refund' : 'Send to the owner'}</button></div></form>`;
     show(true);
   };
+  const gaveBack = (b, how) => { if (how === 'Cash') D().close.counted = null; D().close.ok[how] = false; unsend(); if (b && !b.done && !lines(b).length && !sums(b).paid) { b.done = NOW; b.just = false; } }; // nothing left to do for this one
   const saveRefund = f => {
     const b = cur(), s = sums(b), amt = amount($('back-amt').value), why = $('back-why').value.trim(), h = f.elements.back.value || f.querySelector('[name=back]:checked').value;
-    $('back-amt-err').textContent = !amt ? 'Enter the amount.' : amt > s.paid ? `Only ${peso(s.paid)} can be given back.` : ''; $('back-err').textContent = why ? '' : 'Write a short reason, so it can be explained later.';
-    if (!amt || amt > s.paid) return $('back-amt').focus(); if (!why) return $('back-why').focus();
+    $('back-amt-err').textContent = !amt ? 'Enter the amount.' : amt > s.paid ? `Only ${peso(s.paid)} can be given back.` : h !== 'Cash' && amt > paidBy(s, h) ? `Only ${peso(paidBy(s, h))} came by ${h}.` : ''; $('back-err').textContent = why ? '' : 'Write a short reason, so it can be explained later.';
+    if ($('back-amt-err').textContent) return $('back-amt').focus(); if (!why) return $('back-why').focus();
     before = JSON.stringify(state);
-    if (owner()) { D().payments.push({ how: h, amount: -amt, bill: b.id, t: NOW, by: by(), why }); if (h === 'Cash') D().close.counted = null; return after1(`Refunded ${peso(amt)}.`); }
+    if (owner()) { D().payments.push({ how: h, amount: -amt, bill: b.id, t: NOW, by: by(), why }); gaveBack(b, h); return after1(`Refunded ${peso(amt)}.`); }
     D().tasks.unshift({ id: 'x' + (state.n = (state.n || 0) + 1), kind: 'refund', bill: b.id, patient: whoPays(b), what: what(b), paid: s.paid, amount: amt, how: h, why, by: by(), t: NOW });
     after1('Sent to the owner. It is now on their Today page.');
   };
   const newSale = patient => {
-    let b = Object.values(D().bills).find(x => !x.visit && !x.done && !x.items.length);
+    let b = Object.values(D().bills).find(x => !x.visit && !x.done && !x.items.length && !sums(x).pays.length);
     if (!b) { const id = 's' + (state.n = (state.n || 0) + 1) + 'n'; b = D().bills[id] = { id, visit: '', items: [] }; }
     b.patient = patient || ''; b.find = '';
     if (patient) next = () => openAdd('pack');
@@ -1446,7 +1495,9 @@
     const bare = Object.values(D().bills).filter(b => b.done && sums(b).total && !b.invoice), diff = c.counted === null ? null : r2(c.counted - drawer().should);
     // Say who and how much, and take the reader there. Long lists are counted and point at the step instead.
     const each = (l, f, many, part) => l.length > 3 ? [{ text: many, at: `data-jump="${part}"` }] : l.map(f), can = owner() && !shutDay();
+    const asks = D().tasks.filter(t => t.kind === 'refund'), stray = Object.values(D().bills).filter(b => (!b.visit || visit(b.visit)) && loose(b) && !refunding(b));
     const left = [
+      ...asks.map(t => ({ text: `${t.patient} asks for a refund`, n: t.amount, at: can ? `data-task="${t.id}"` : `href="#checkout/${t.bill}"` })), ...stray.map(b => ({ text: `${whoPays(b)}: money to give back`, n: sums(b).over, at: `href="#checkout/${b.id}"` })),
       ...each(unpaid, b => { const t = asked(b); return held(b) ? { text: `${whoPays(b)}: discount needs ${owner() ? 'your' : 'the owner’s'} OK`, n: sums(b).due, at: can ? `data-task="${t.id}"` : `href="#checkout/${b.id}"` } : { text: `${whoPays(b)} still has to pay`, n: sums(b).due, at: `href="#checkout/${b.id}"` }; }, `${unpaid.length} patients still have to pay`, 'part1'),
       ...(diff ? [{ text: `Cash is ${gap(diff)}`, at: 'data-jump="part2"' }] : []),
       ...ways.filter(w => !w.ok).flatMap(w => w.wait.length ? w.wait.map(p => { const t = D().tasks.find(t => t.payment === p.id), n = whoPays(bill(p.bill)); return { text: `${n}’s ${w.h} ${lost(p) ? 'was not found' : 'is not checked'}`, n: p.amount, at: can && t ? `data-task="${t.id}"` : `href="#checkout/${p.bill}"` }; }) : [{ text: `${w.h} total is not matched yet`, at: 'data-jump="part3"' }]),
@@ -1520,7 +1571,7 @@
     const n = e.target.dataset.piece; if (e.target.id === 'why') D().close.why = e.target.value; if (!n) return;
     const x = amount(e.target.value); D().close.pieces[n] = n === 'coins' ? x : Math.floor(x); if ($('s-' + n)) $('s-' + n).textContent = x ? `₱${plain(n * Math.floor(x))}` : ''; $('piece-total').textContent = peso(pieces());
   });
-  document.addEventListener('change', e => { const h = e.target.dataset.match; if (h) { D().close.ok[h] = e.target.checked; draw(e.target.id); } });
+  document.addEventListener('change', e => { const h = e.target.dataset.match; if (h) { hideToast(); D().close.ok[h] = e.target.checked; draw(e.target.id); } });
 
   /* ---------- Reports: the money of any day, week, month or stretch of days ---------- */
   let grow = true, first1 = null, lister = null; // grow: play the opening movement once, first1: first day of an unfinished choice
@@ -1539,16 +1590,16 @@
       ...(D().shop[i] || []).map(x => ({ i, t: x.t, patient: x.patient, how: x.how, amount: x.price, items: [{ name: x.name, icon: x.kind === 'pack' ? 'package' : 'shopping-bag', n: 1, amount: x.price }], at: `data-rp="buy ${i} ${x.id}"` }))];
     const seen = {};
     return checked().map(p => {
-      const b = bill(p.bill), ls = lines(b).filter(l => l.price), all = ls.reduce((a, l) => a + l.price, 0); let left = p.amount;
+      const b = bill(p.bill), s = sums(b), raw = lines(b).filter(l => l.price), fixed = l => l.v ? visit(l.v).price : l.deal ? l.price : null, rest = raw.filter(l => fixed(l) === null).reduce((a, l) => a + l.price, 0), spare = r2(s.total - raw.reduce((a, l) => a + (fixed(l) || 0), 0)), ls = raw.map(l => ({ ...l, price: fixed(l) ?? r2(l.price * spare / rest) })).filter(l => l.price > 0), all = ls.reduce((a, l) => a + l.price, 0); let left = p.amount;
       const items = b.done && all ? ls.map((l, k) => { const part = k === ls.length - 1 ? r2(left) : r2(p.amount * l.price / all); left -= part; return { name: l.name, icon: l.icon, n: seen[b.id] ? 0 : l.qty || 1, amount: part }; }) : [{ name: EARLY, icon: 'clock', n: 1, amount: p.amount }];
       seen[b.id] = 1; return { i, t: p.t || b.done || NOW, patient: whoPays(b), how: p.how, amount: p.amount, items, at: `href="#checkout/${b.id}"` };
     });
   };
   const moneyIn = (a, z, upTo) => between(a, z).flatMap(i => takings(i).filter(x => !upTo || i < z || x.t <= upTo));
-  const seenIn = (a, z, want) => between(a, Math.min(0, z)).flatMap(i => dayVisits(i).filter(want).map(v => ({ i, v, t: v.t, patient: v.patient, sub: v.service, amount: v.pack ? null : v.full || v.price, at: `data-visit="${v.id}"` })));
+  const seenIn = (a, z, want) => between(a, Math.min(0, z)).flatMap(i => dayVisits(i).filter(want).map(v => ({ i, v, t: v.t, patient: v.patient, sub: v.service, amount: v.pack || v.status === 'noshow' ? null : v.status === 'done' ? v.price : v.full || v.price, at: `data-visit="${v.id}"` })));
   const over1 = v => ['done', 'unbilled'].includes(v.status);
   // One person counts once, even with two treatments
-  const treated = (a, z) => seenIn(a, z, v => over1(v) && (!v.group || partsOf(v).find(over1) === v)).map(x => { const v = x.v; if (!v.group) return x; const l = partsOf(v).filter(over1); return { ...x, sub: l.map(y => y.service).join(', '), amount: l.every(y => y.pack) ? null : l.reduce((s, y) => s + (y.pack ? 0 : y.full || y.price), 0) }; });
+  const treated = (a, z) => seenIn(a, z, v => over1(v) && (!v.group || partsOf(v).find(over1) === v)).map(x => { const v = x.v; if (!v.group) return x; const l = partsOf(v).filter(over1); return { ...x, sub: l.map(y => y.service).join(', '), amount: l.every(y => y.pack) ? null : l.reduce((s, y) => s + (y.pack ? 0 : y.status === 'done' ? y.price : y.full || y.price), 0) }; });
   const repName = (r = rep()) => {
     const [a, z] = spanOf(r), d = DATES[r.at], run = DATES[a].iso.slice(0, 7) === DATES[z].iso.slice(0, 7) ? `${DATES[a].n} to ${dm(z)}` : `${dm(a)} to ${dm(z)}`;
     if (r.by === 'day') return { title: r.at ? r.at === -1 ? 'Yesterday' : d.full.split(',')[0] : 'Today', sub: d.full.split(', ')[1], leaf: [dm(r.at).split(' ')[1], d.n] };
@@ -1879,11 +1930,11 @@
     if (pub) { document.body.classList.add('out'); document.body.classList.remove('night'); const f = focusId || document.activeElement?.id; $('view').innerHTML = bookPage(); if (f) $(f)?.focus({ preventScroll: true }); window.claude?.hot?.snapshot?.(() => tour ? JSON.parse(tour.back) : state); return; }
     document.body.classList.toggle('out', !state.in); if (!state.in) { document.body.classList.remove('night'); grow = true; }
     if (!state.in) { const f = focusId || document.activeElement?.id; $('view').innerHTML = gate(); if (f) $(f)?.focus({ preventScroll: true }); window.claude?.hot?.snapshot?.(() => tour ? JSON.parse(tour.back) : state); return; }
-    const p = page(), n = urgent().length, tp = toPay().filter(want).length, todo1 = state.role === 'desk' ? toDesk().length : 0;
+    const p = page(), n = urgent().length, tp = toPay().filter(want).length, todo1 = state.role === 'desk' ? toDesk().length + webAsks().length : 0;
     const keep = focusId || document.activeElement?.id, old = { date: $('cal') ? state.shown : null, top: $('cal')?.scrollTop, reach: $('reach')?.scrollLeft };
     $('view').innerHTML = p[0] === 'today' ? today() : p[0] === 'appointments' ? appointments() : p[0] === 'patients' ? (person(pid()) ? patientPage(person(pid())) : patients()) : p[0] === 'checkout' ? (cur() ? billPage(cur()) : checkout()) : p[0] === 'myday' ? myday() : p[0] === 'reports' ? reports() : p[0] === 'online' ? onlinePage() : p[0] === 'guide' ? guidePage() : closing();
     const lit = p[0] === 'reports'; document.body.classList.toggle('night', lit); $('view').classList.toggle('grow', lit && grow); if (lit && grow) climb(); grow = !lit;
-    $('nav').innerHTML = $('nav2').innerHTML = PAGES.filter(p => p[0] !== 'guide' && role().pages.includes(p[0])).map(([id, name, ic]) => `<li><a href="#${id}"${id === p[0] ? ' aria-current="page"' : ''}>${icon(ic)}${name}${id === 'today' && n ? `<b aria-label="${plural(n, 'task')} waiting">${n}</b>` : id === 'appointments' && todo1 ? `<b aria-label="${todo1} from the owner">${todo1}</b>` : id === 'checkout' && tp ? `<b aria-label="${tp} ready to pay">${tp}</b>` : ''}</a></li>`).join('');
+    $('nav').innerHTML = $('nav2').innerHTML = PAGES.filter(p => p[0] !== 'guide' && role().pages.includes(p[0])).map(([id, name, ic]) => `<li><a href="#${id}"${id === p[0] ? ' aria-current="page"' : ''}>${icon(ic)}${name}${id === 'today' && n ? `<b aria-label="${plural(n, 'task')} waiting">${n}</b>` : id === 'appointments' && todo1 ? `<b aria-label="${todo1} to answer">${todo1}</b>` : id === 'checkout' && tp ? `<b aria-label="${tp} ready to pay">${tp}</b>` : ''}</a></li>`).join('');
     $('where').textContent = p[1]; const foot = `<div class="sidefoot">${guideLink()}${sndBtn()}</div>`; $('me').innerHTML = foot + tryAs('role'); $('me2').innerHTML = foot + tryAs('role2'); $('view').classList.toggle('roomy', p[0] === 'appointments');
     fit(); place(old); state.shown = state.date;
     if (keep && $('view').contains($(keep))) $(keep).focus({ preventScroll: true });
@@ -1893,7 +1944,7 @@
     ping(still ? 'news' : /: paid\.$|^Took |^Finished|day is closed|^Sent to the owner/.test(text) ? 'paid' : 'good');
     $('toast-undo').hidden = !!still;
     $('toast-text').textContent = text;
-    $('toast-go').hidden = !go; if (go) $('toast-go').href = '#' + go;
+    $('toast-go').hidden = !go; if (go) { $('toast-go').href = '#' + go; const b = D().bills[go.split('/')[1]]; $('toast-go').textContent = b && loose(b) ? 'Open bill' : 'Take payment'; }
     $('toast').classList.remove('off');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => $('toast').classList.add('off'), 10000);
@@ -1906,7 +1957,9 @@
     $('panel').close(); draw(); ($('needs') || $('h1')).focus({ preventScroll: true }); toast(said + '.');
   };
 
+  const leaveNothing = () => { next = null; resume = null; openList = ''; Object.assign(state, { q: '', filter: 'all', only: '', see: '', news: state.news }); obk = blankOb(); $('panel').close(); $('panel').innerHTML = ''; };
   const becomes = (as, home) => {
+    if (as !== state.role || home) leaveNothing();
     state.role = as; pop = ''; trail = []; hideToast(); $('menu').close(); $('panel').close(); keepIn(as);
     // Someone who treats finished a patient: whoever takes the money hears about it
     const n = state.news && visit(state.news); let hear = !care() && n && n.status === 'unbilled' && !waits(n) && page()[0] !== 'close' ? () => toast(`${n.patient} is finished. ${peso(want(bill(n.id)))} to pay.`, `checkout/${n.id}`, 1) : null, rings = as === 'desk' ? toDesk().filter(c => !c.rang) : []; if (!care()) state.news = '';
@@ -1932,16 +1985,16 @@
     wordback: () => { delete D().texts[rmOpen]; again('rm-text'); },
     wordfirst: () => { D().wording = ''; again('r-' + rmOpen); },
     sale: () => newSale(),
-    discard: () => { before = JSON.stringify(state); const was = before; delete D().bills[cur().id]; next = () => { toast('Sale discarded.'); before = was; }; location.hash = 'checkout'; },
+    discard: () => { before = JSON.stringify(state); const was = before; delete D().bills[cur().id]; goTo('checkout', () => { toast('Sale discarded.'); before = was; }); },
     discount: () => openOff(),
     nodiscount: () => { before = JSON.stringify(state); const b = cur(); if (b.off.state === 'ok') onBill(b).forEach(v => { if (!v.pack && v.full) v.price = v.full; }); b.off = null; pay.got = null; draw('h1'); toast('Discount removed.'); },
     fullprice: () => { before = JSON.stringify(state); const b = cur(), t = asked(b); D().tasks = D().tasks.filter(x => x !== t); pay.got = null; draw('h1'); toast('Discount request withdrawn.'); },
     settle: () => settleFree(),
-    signout: () => { state.in = 0; pop = who = pin = ''; tries = TRIES; trail = []; hideToast(); $('menu').close(); $('panel').close(); keepIn(''); draw(); $('h1').focus({ preventScroll: true }); scrollTo(0, 0); },
+    signout: () => { leaveNothing(); state.in = 0; pop = who = pin = ''; tries = TRIES; trail = []; hideToast(); $('menu').close(); $('panel').close(); keepIn(''); draw(); $('h1').focus({ preventScroll: true }); scrollTo(0, 0); },
     copylink: async () => { let ok = true; try { await navigator.clipboard.writeText(LINK); } catch { ok = false; } $('cl-say').textContent = ok ? 'Copied' : 'Copy it by hand'; setTimeout(() => { if ($('cl-say')) $('cl-say').textContent = 'Copy link'; }, 2500); },
     bookagain: () => { obk.done = null; draw(); $('h1').focus({ preventScroll: true }); },
     leavebook: () => { obk.done = null; location.hash = state.in && owner() ? 'online' : ''; if (!location.hash) draw(); },
-    asdesk: () => { obk.done = null; state.role = 'desk'; state.in = 1; state.date = 0; keepIn('desk'); location.hash = 'appointments'; },
+    asdesk: () => { if (state.role !== 'desk') leaveNothing(); state.role = 'desk'; state.in = 1; state.date = 0; keepIn('desk'); location.hash = 'appointments'; },
     forgot: () => tellMe('Forgot your PIN?', who === 'owner' ? [['smartphone', 'You get a code on your own phone.'], ['lock', 'Type it here and choose a new PIN.']] : [['store', 'Ask an owner. They can clear your PIN in a few seconds.'], ['lock', 'You choose a new one yourself, so nobody else knows it.']]),
     notlisted: () => tellMe('My name is not here', [['store', 'An owner adds new people, with their job and mobile number.'], ['smartphone', 'The first time on a phone or computer, you type a code sent to that number.'], ['check', 'After that, your name is on this page.']]),
     refund: () => openRefund(),
@@ -1950,6 +2003,8 @@
     skip: () => { state.day = 'evening'; DO.reset(); },
     newpayer: () => { const b = cur(), q = b.find.trim(); setList('payer', 0); openPerson({ ...(isNumber(q) ? { phone: q } : { name: q }), forBill: b.id }); },
     addp: () => openPerson(),
+    namesake: () => { pf.name = another(pf.name.trim().replace(/\s+/g, ' ')); drawPerson('pf-name'); },
+    weblist: () => openWeb(),
     newfrom: () => openPerson(/\d{3}/.test(state.q) ? { phone: state.q } : { name: state.q.trim() }),
     edit: () => openPerson(person(pid())),
     sign: () => { before = JSON.stringify(state); const p = person(pid()); p.signed = true; after1(`${p.name} signed the privacy notice.`); },
@@ -1964,11 +2019,17 @@
     'close-menu': () => $('menu').close(),
     all: () => { state.all = true; draw('needs'); },
     earlier: () => { state.earlier = !state.earlier; draw('earlier'); },
-    reset: () => { const { view, date } = state; const { role } = state; state = { ...fresh(state.day), view, date, role, in: 1 }; hideToast(); draw('reset'); scrollTo(0, 0); },
+    reset: () => { const { view, date } = state; const { role } = state; unsaved = {}; state = { ...fresh(state.day), view, date, role, in: 1 }; hideToast(); draw('reset'); scrollTo(0, 0); },
     sound: () => { snd = !snd; try { localStorage.setItem('mb-sound', snd ? 'on' : 'off'); } catch {} document.querySelectorAll('.snd').forEach(b => { b.setAttribute('aria-pressed', !!snd); b.title = snd ? 'Sound is on' : 'Sound is off'; b.querySelector('use').setAttribute('href', snd ? '#i-volume-2' : '#i-volume-x'); }); if (snd) ping('good'); },
-    undo: () => { ping('undo'); if (before) { state = JSON.parse(before); setClock(state.day); } pay.got = null; hideToast(); draw(); $('h1').focus({ preventScroll: true }); },
+    undo: () => { ping('undo'); if ($('panel').open && !(bk && bk.mode === 'new')) { bk = null; resume = null; $('panel').close(); } if (before) { const { role, in: signed } = state; state = { ...JSON.parse(before), role, in: signed }; setClock(state.day); } pay.got = null; hideToast(); draw(); $('h1').focus({ preventScroll: true }); },
   };
 
+  let tapped = null; const nameOf = b => b ? b.id || JSON.stringify({ ...b.dataset }) + b.textContent : '';
+  document.addEventListener('click', e => {
+    const b = e.target.closest?.('button,a,label'), was = tapped; if (!e.detail || e.target.matches?.('input')) return;
+    tapped = { x: e.clientX, y: e.clientY, at: performance.now(), who: nameOf(b) };
+    if (b && was && tapped.at - was.at < 400 && Math.hypot(was.x - e.clientX, was.y - e.clientY) < 14 && was.who !== tapped.who) { e.preventDefault(); e.stopImmediatePropagation(); tapped.who = was.who; }
+  }, true);
   document.addEventListener('click', e => {
     if ((e.target.id === 'panel' && !bk) || e.target.id === 'menu') return e.target.close(); // tap outside
     const b = e.target.closest('button,a'), out = pop && pop !== 'bkday' && !e.target.closest('.pop,[data-pop]');
@@ -1985,11 +2046,11 @@
     else if (bkday) { pop = ''; setBook({ day: +bkday }, 'bk-day'); }
     else if (only !== undefined) { state.only = only; pop = ''; draw('count'); const f = only && $('cal') && dayVisits(state.date).filter(v => kindOf(v) === only).sort((a, b) => a.t - b.t)[0]; if (f) peek(f.t, f.len); }
     else if (as) becomes(as);
-    else if (w1 !== undefined) { const was = who; who = w1; pin = ''; tries = TRIES; draw(); (w1 ? $('key-1') : $('who-' + was))?.focus({ preventScroll: true }); scrollTo(0, 0); }
+    else if (w1 !== undefined) { if (busy) return; const was = who; who = w1; pin = ''; tries = TRIES; draw(); (w1 ? $('key-1') : $('who-' + was))?.focus({ preventScroll: true }); scrollTo(0, 0); }
     else if (k1) key(k1);
     else if (b.dataset.look) { state.look = b.dataset.look; draw(b.id); }
     else if (see && page()[0] === 'today') { state.see = state.see === see ? '' : see; draw('see-' + see); document.querySelector('.reach .slot:not(.dim)')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }
-    else if (see) { state.date = 0; state.only = see; next = () => { const f = $('cal') && D().visits.filter(v => kindOf(v) === see).sort((a, b) => a.t - b.t)[0]; if (f) peek(f.t, f.len); }; location.hash = 'appointments'; }
+    else if (see) { state.date = 0; state.only = see; goTo('appointments', () => { const f = $('cal') && D().visits.filter(v => kindOf(v) === see).sort((a, b) => a.t - b.t)[0]; if (f) peek(f.t, f.len); }); }
     else if (spot) { const v = visit(spot); state.date = dayOf(spot); state.only = ''; $('panel').close(); next = () => { state.fresh = spot; draw(); state.fresh = null; $('cal') || document.querySelector(`[data-visit="${v.id}"]`)?.scrollIntoView({ block: 'center' }); }; location.hash = 'appointments'; }
     else if (ways) openPays(ways);
     else if (jump) { const x = $(jump), card = x.closest('.part') || x; card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth' }); card.classList.remove('flash'); void card.offsetWidth; card.classList.add('flash'); const f = x.matches('input') ? x : x.querySelector('input,button,a'); f?.focus({ preventScroll: true }); }
@@ -2023,7 +2084,7 @@
     else if (sl) { const [d, t, w] = sl.split(' '); setBook({ day: +d, t: +t, who: w }, 'bk-save'); }
     else if (cp) copyFor(cp);
     else if (rm) { rmOpen = rm; again('o-' + rm); }
-    else if (yes) { partsOf(visit(yes)).forEach(v => { v.status = 'booked'; }); rmOpen = toRemind().sort((a, b) => a.t - b.t)[0]?.id || yes; again('r-' + rmOpen); }
+    else if (yes) { hideToast(); partsOf(visit(yes)).forEach(v => { v.status = 'booked'; acceptWeb(v); }); rmOpen = toRemind().sort((a, b) => a.t - b.t)[0]?.id || yes; again('r-' + rmOpen); }
     else if (day) { state.day = day; DO.reset(); $('day-' + day)?.focus({ preventScroll: true }); }
     else if (how) {
       const t = D().tasks.find(x => x.id === openId), k = TASK[t.kind], note = $('note')?.value.trim() || '';
@@ -2043,13 +2104,13 @@
       if (!text) { $('cnote-err').textContent = 'Write the note first.'; return $('cnote').focus(); }
       before = JSON.stringify(state);
       p.clinical ||= { allergies: 'Not asked yet', conditions: 'Not asked yet', medicines: 'Not asked yet', skin: 'Not assessed yet', notes: [] };
-      p.clinical.notes.unshift([TODAY, by(), text]); draw(); toast('Note signed and saved.');
+      p.clinical.notes.unshift([TODAY, by(), text]); delete unsaved[p.id]; draw(); toast('Note signed and saved.');
     } });
   document.addEventListener('toggle', e => { if (e.target.id === 'log') state.logOpen = e.target.open; }, true);
   $('open-menu').addEventListener('click', () => $('menu').showModal());
   $('menu').addEventListener('click', e => { if (e.target.closest('a')) $('menu').close(); }); // also when it is the page already open
   $('menu').addEventListener('close', () => { if (pop === 'role') shutPop(); });
-  addEventListener('hashchange', e => { if (tour && !tour.nav && !tour.touched && !tour.used) return endTour(); if (tour) { tour.nav = 0; tour.came = page()[0]; } const was = new URL(e.oldURL).hash.slice(1) || role().pages[0]; const to = location.hash.slice(1), at = trail.indexOf(to); if (at >= 0) trail = trail.slice(0, at); else if (!to.includes('/')) trail = []; else if (was !== to) trail.push(was); hideToast(); resume = null; state.see = ''; $('menu').close(); $('panel').close(); draw(); state.history = false; pay = { how: 'Cash', got: null, ref: '', seen: false, err: '' }; scrollTo(0, 0); if ($('cal') && !bk) state.date ? 0 : toNow(); ($('q') && wide() ? $('q') : $('h1')).focus({ preventScroll: true }); if (next) { const go = next; next = null; go(); } });
+  addEventListener('hashchange', e => { if (tour && !tour.nav && !tour.touched && !tour.used) return endTour(); if (tour) { tour.nav = 0; tour.came = page()[0]; } const was = new URL(e.oldURL).hash.slice(1) || role().pages[0]; const to = location.hash.slice(1), at = trail.indexOf(to); if (was === 'book') obk = blankOb(); if (at >= 0) trail = trail.slice(0, at); else if (!to.includes('/')) trail = []; else if (was !== to && role().pages.includes(was.split('/')[0])) trail.push(was); hideToast(); resume = null; state.see = ''; $('menu').close(); $('panel').close(); draw(); state.history = false; pay = { how: 'Cash', got: null, ref: '', seen: false, err: '' }; scrollTo(0, 0); if ($('cal') && !bk) state.date ? 0 : toNow(); ($('q') && wide() ? $('q') : $('h1')).focus({ preventScroll: true }); if (next) { const go = next; next = null; go(); } });
 
   const start = old => { if (old?.data?.made === 3 && old.data.days?.[SPAN[0]] && old.data.shop && old.data.online) { state = old; if (!ROLES[state.role]) state.role = 'owner'; setClock(state.day); } else { let as = new URLSearchParams(location.search).get('as'); try { as ||= sessionStorage.getItem('mb-as'); } catch {} if (ROLES[as]) { state.role = as; state.in = 1; } } draw(); };
   window.claude?.hot?.ready ? window.claude.hot.ready(start) : start();

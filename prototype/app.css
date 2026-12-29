@@ -741,3 +741,7 @@ legend span{font-weight:400;color:var(--muted)}
 @container page (max-width:950px){.segs:has(.seg+.seg) .word{display:none!important}}
 @container page (max-width:479px){.segs:has(.seg+.seg){flex:1 0 100%;justify-content:space-between}.segs .seg+.seg{margin:0}.segs:has(.seg+.seg) .word{display:inline!important}}
 @container page (max-width:365px){.segs:has(.seg+.seg) .word{display:none!important}}
+.signed li,.facts dd,.facts dt,.what,.hintline span,.answer span,.whom h2,#ptitle,#h1,#toast-text{overflow-wrap:anywhere}
+.try1{margin:.5rem 0 0;font-size:max(13px,.9375rem);color:var(--muted)}
+.till .wait+.btn.big{margin-top:.75rem}.till .btn+.note{margin:.75rem 0 0;padding:0}#on-who{margin-bottom:1rem}
+@media(max-width:560px){.toast:has(#toast-go:not([hidden])){flex-wrap:wrap}.toast:has(#toast-go:not([hidden])) #toast-text{flex:1 0 100%}}
